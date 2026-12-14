@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.env.*
+.DS_Store
+# Book pages are kept out of the repository while it is public
+books/
