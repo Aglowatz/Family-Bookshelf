@@ -4,20 +4,22 @@ A private bookshelf of homemade storybooks for family and friends. Tap a book, f
 
 ## Status
 
-Phase 1: the shelf and the page-flip reader. No sign-in yet, so this phase is for use on your own
-computer and home Wi-Fi only.
+Phase 2: Google sign-in for invited people, a personal shelf for each (drag to reorder, hide or
+show books), and a shared library. Book pictures live in private Supabase storage, never in this
+repository.
 
-## How to open it
+## How it runs
 
-1. Put the converted books in the `books/` folder (it must contain `books.js` and one folder per book).
-2. Double-click `index.html`.
-
-To open it on a tablet or phone on the same Wi-Fi, run `python -m http.server 8080` in this folder
-and visit `http://<your computer's address>:8080` on the device.
+- Live: hosted as a static site; talks to Supabase (`js/config.js`) for sign-in, data and pictures.
+- Demo: double-click `index.html` with a local `books/` folder present. No sign-in; changes are
+  kept in that browser only.
 
 ## What is where
 
 - `index.html`, `css/style.css`, `js/app.js` — the shelf and the reader
+- `js/data.js` — people, books and shelves (live and demo versions)
+- `js/deco.js` — the sky, animals and rainbow around the shelf
+- `supabase/` — database setup, permission rules and their tests
 - `js/sound.js` — sound effects, generated in the browser (no audio files)
 - `vendor/page-flip.browser.js` — the page-turn library (StPageFlip, MIT license)
 - `tools/convert.py` — turns storybook PDFs into compressed page pictures

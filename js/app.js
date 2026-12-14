@@ -1,8 +1,10 @@
-/* Family Bookshelf — phase 1: the shelf and the page-flip reader. */
+/* Family Bookshelf — the shelf, the page-flip reader, sign-in, and arranging your own shelf. */
 (function () {
   'use strict';
 
-  const BOOKS = window.BOOKS || [];
+  let BOOKS = [];            // the books on this person's shelf, in order (hidden ones included)
+  let arranging = false;
+  let ready = false;         // signed in and shelf loaded
   const $ = (id) => document.getElementById(id);
 
   const ICONS = {
@@ -12,7 +14,11 @@
     full: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>',
     unfull: '<svg viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>',
     prev: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
-    next: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>'
+    next: '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>',
+    menu: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.6"/><path d="M4.8 20c.8-3.8 3.7-5.6 7.2-5.6s6.400 1.800 7.200 5.600"/></svg>',
+    eye: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></svg>',
+    eyeOff: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><path d="M4 4l16 16"/></svg>',
+    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
   };
 
   const store = {
@@ -27,24 +33,135 @@
     const rows = document.createElement('div');
     rows.className = 'shelf-rows';
     shelf.appendChild(rows);
-    $('shelf-empty').hidden = BOOKS.length > 0;
-    BOOKS.forEach((book, i) => {
-      const b = document.createElement('button');
-      b.className = 'book';
-      b.setAttribute('role', 'listitem');
-      b.setAttribute('aria-label', 'Open ' + book.title);
-      b.style.animationDelay = (i * 70) + 'ms';
+    const shown = BOOKS.filter((b) => arranging || !b.hidden);
+    $('shelf-empty').hidden = !ready || shown.length > 0;
+    shown.forEach((book, i) => {
+      const b = document.createElement('div');
+      b.className = 'book' + (book.hidden ? ' is-hidden' : '');
+      b.dataset.id = book.id;
+      b.tabIndex = 0;
+      b.setAttribute('role', 'button');
+      b.setAttribute('aria-label', (arranging ? 'Move ' : 'Open ') + book.title);
+      if (!arranging) b.style.animationDelay = (i * 70) + 'ms'; else b.style.animation = 'none';
       const img = document.createElement('img');
-      img.src = 'books/' + book.id + '/' + book.cover;
+      img.src = book.coverUrl;
       img.alt = '';
       img.draggable = false;
       b.appendChild(img);
-      b.addEventListener('click', () => {
-        if (opening) return;
-        Sound.openBook();
-        openBook(book, true, img);
-      });
+      if (arranging) {
+        const eye = document.createElement('button');
+        eye.className = 'eye-btn';
+        eye.innerHTML = book.hidden ? ICONS.eyeOff : ICONS.eye;
+        eye.setAttribute('aria-label', (book.hidden ? 'Show ' : 'Hide ') + book.title);
+        eye.addEventListener('click', (e) => { e.stopPropagation(); toggleHidden(book, b, eye); });
+        b.appendChild(eye);
+        b.addEventListener('pointerdown', (e) => startDrag(e, b));
+      } else {
+        const open = () => { if (opening) return; Sound.openBook(); openBook(book, true, img); };
+        b.addEventListener('click', open);
+        b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+      }
       rows.appendChild(b);
+    });
+  }
+
+  function toast(msg) {
+    const t = $('toast');
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { t.hidden = true; }, 3500);
+  }
+
+  /* ───────── Arranging your shelf: drag to reorder, eye to hide or show ───────── */
+  function setArranging(on) {
+    arranging = on;
+    document.body.classList.toggle('arranging', on);
+    $('arrange-bar').hidden = !on;
+    renderShelf();
+  }
+
+  function toggleHidden(book, el, eye) {
+    book.hidden = !book.hidden;
+    el.classList.toggle('is-hidden', book.hidden);
+    eye.innerHTML = book.hidden ? ICONS.eyeOff : ICONS.eye;
+    eye.setAttribute('aria-label', (book.hidden ? 'Show ' : 'Hide ') + book.title);
+    Sound.tap();
+    Data.setHidden(book.id, book.hidden).catch((e) => toast(e.message));
+  }
+
+  let drag = null;
+  function startDrag(e, el) {
+    if (e.target.closest('.eye-btn') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const r = el.getBoundingClientRect();
+    drag = { el, id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top, ghost: null, sx: e.clientX, sy: e.clientY };
+    window.addEventListener('pointermove', onDrag);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+  }
+  function onDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 6) return;
+      const r = drag.el.getBoundingClientRect();
+      const g = drag.el.querySelector('img').cloneNode();
+      g.className = 'drag-ghost';
+      g.style.width = r.width + 'px'; g.style.height = r.height + 'px';
+      document.body.appendChild(g);
+      drag.ghost = g;
+      drag.el.classList.add('placeholder');
+      Sound.tap();
+    }
+    drag.ghost.style.transform = 'translate(' + (e.clientX - drag.dx) + 'px,' + (e.clientY - drag.dy) + 'px) rotate(-3deg) scale(1.06)';
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const over = under && under.closest('.book');
+    if (over && over !== drag.el && over.parentNode === drag.el.parentNode) {
+      const before = drag.el.compareDocumentPosition(over) & Node.DOCUMENT_POSITION_FOLLOWING;
+      over.parentNode.insertBefore(drag.el, before ? over.nextSibling : over);
+    }
+    const edge = 70;                               // scroll when dragging near the top or bottom
+    if (e.clientY < edge) window.scrollBy(0, -14); else if (e.clientY > window.innerHeight - edge) window.scrollBy(0, 14);
+  }
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    window.removeEventListener('pointermove', onDrag);
+    window.removeEventListener('pointerup', endDrag);
+    window.removeEventListener('pointercancel', endDrag);
+    const moved = !!drag.ghost;
+    if (moved) { drag.ghost.remove(); drag.el.classList.remove('placeholder'); }
+    drag = null;
+    if (!moved) return;
+    const ids = Array.from(shelf.querySelectorAll('.book')).map((n) => n.dataset.id);
+    BOOKS.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
+    Sound.closeBook();
+    Data.saveOrder(ids).catch((err) => toast(err.message));
+  }
+
+  /* ───────── Library: everything shared, with a button to put it on your shelf ───────── */
+  async function openLibrary() {
+    const grid = $('library-grid');
+    grid.innerHTML = '<div class="spinner"></div>';
+    $('library').hidden = false;
+    let books;
+    try { books = await Data.loadLibrary(); } catch (e) { grid.textContent = e.message; return; }
+    grid.innerHTML = '';
+    if (!books.length) grid.textContent = 'The library is empty.';
+    books.forEach((book) => {
+      const card = document.createElement('div'); card.className = 'lib-card';
+      const img = document.createElement('img'); img.src = book.coverUrl; img.alt = '';
+      const title = document.createElement('div'); title.className = 'lib-title'; title.textContent = book.title;
+      const btn = document.createElement('button'); btn.className = 'pill';
+      const setState = (on) => { btn.textContent = on ? 'On your shelf' : 'Add to my shelf'; btn.disabled = on; };
+      setState(book.onShelf);
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await Data.addToShelf(book.id);
+          setState(true); Sound.openBook();
+          BOOKS = await Data.loadShelf(); renderShelf();
+        } catch (e) { toast(e.message); setState(false); }
+      });
+      card.append(img, title, btn);
+      grid.appendChild(card);
     });
   }
 
@@ -59,6 +176,7 @@
   let spreadMode = false;
   let endPageUrl = null;
   let endpaperUrl = null;
+  let pageUrls = [];
   let pageW = 0;
   let lastIndex = 0;
 
@@ -104,7 +222,12 @@
 
   let opening = false;
 
-  function openBook(book, pushHistory, fromImg) {
+  async function openBook(book, pushHistory, fromImg) {
+    if (opening) return;
+    opening = true;
+    try { pageUrls = await book.pageUrls(); }
+    catch (e) { opening = false; toast(e.message); return; }
+    opening = false;
     if (closeTimer) finishClose();
     current = book;
     endPageUrl = makeEndPage(book.ratio);
@@ -113,7 +236,7 @@
     readerView.hidden = false;
     if (pushHistory) history.pushState({ book: book.id }, '', '#' + book.id);
     let start = parseInt(store.get('fb.page.' + book.id) || '0', 10) || 0;
-    if (start >= book.pages.length) start = 0;        // finished last time: start over
+    if (start >= book.pageCount) start = 0;           // finished last time: start over
     const m = buildFlip(start);
 
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -204,7 +327,7 @@
     $('loading').hidden = false;
 
     const book = current;
-    const urls = book.pages.map((p) => 'books/' + book.id + '/' + p);
+    const urls = pageUrls.slice();
     if (urls.length % 2 === 0) urls.push(endpaperUrl);   // keeps the back cover on its own
     urls.push(endPageUrl);
     lastIndex = urls.length - 1;
@@ -265,7 +388,7 @@
 
   function updateCount() {
     if (!flip || !current) return;
-    const total = current.pages.length;          // story pages, cover included
+    const total = current.pageCount;             // story pages, cover included
     const i = flip.getCurrentPageIndex();
     const right = spreadMode && i > 0 ? Math.min(i + 1, lastIndex) : i;
     let label;
@@ -345,8 +468,42 @@
   /* Stop pinch-zoom and double-tap zoom from fighting with page turns. */
   document.addEventListener('gesturestart', (e) => e.preventDefault());
 
-  renderShelf();
-  const wanted = decodeURIComponent(location.hash.slice(1));
-  const direct = BOOKS.find((b) => b.id === wanted);
-  if (direct) openBook(direct, false);
+  /* ───────── Menu, sign-in and start-up ───────── */
+  $('btn-menu').innerHTML = ICONS.menu;
+  $('library-close').innerHTML = ICONS.x;
+  const menu = $('menu');
+  $('btn-menu').addEventListener('click', (e) => { e.stopPropagation(); Sound.tap(); menu.hidden = !menu.hidden; });
+  document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true; });
+  $('menu-arrange').addEventListener('click', () => { menu.hidden = true; setArranging(true); });
+  $('menu-library').addEventListener('click', () => { menu.hidden = true; openLibrary(); });
+  $('menu-signout').addEventListener('click', async () => { menu.hidden = true; await Data.signOut(); location.reload(); });
+  $('arrange-done').addEventListener('click', () => { Sound.tap(); setArranging(false); });
+  $('library-close').addEventListener('click', () => { $('library').hidden = true; });
+  $('btn-google').addEventListener('click', () => { $('btn-google').disabled = true; Data.signIn(); });
+
+  async function start() {
+    let who;
+    try { who = await Data.init(); }
+    catch (e) { console.error(e); who = { state: 'error' }; }
+    $('boot').hidden = true;
+    if (who.state !== 'ready') {
+      const msg = $('signin-msg');
+      if (who.state === 'notInvited') msg.textContent = 'That Google account has not been invited yet. Ask Alex to add your email address, then try again.';
+      else if (who.state === 'error') msg.textContent = 'Something went wrong while starting up. Please try again in a moment.';
+      msg.hidden = !msg.textContent;
+      $('signin').hidden = false;
+      return;
+    }
+    $('menu-name').textContent = who.name;
+    if (Data.mode === 'demo') $('menu-signout').hidden = true;
+    $('btn-menu').hidden = false;
+    try { BOOKS = await Data.loadShelf(); } catch (e) { toast(e.message); }
+    ready = true;
+    renderShelf();
+    const wanted = decodeURIComponent(location.hash.slice(1));
+    const direct = BOOKS.find((b) => b.id === wanted);
+    if (direct) openBook(direct, false);
+  }
+  renderShelf();             // an empty bookcase behind the sign-in card
+  start();
 })();
