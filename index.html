@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#3b2414">
+<title>Family Bookshelf</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ───────── Shelf ───────── -->
+<main id="shelf-view">
+  <header class="shelf-head">
+    <h1>Family Bookshelf</h1>
+    <button class="icon-btn" id="shelf-sound" aria-label="Sound on or off"></button>
+  </header>
+  <div class="bookcase">
+    <div class="shelf" id="shelf" role="list"></div>
+  </div>
+  <p class="shelf-empty" id="shelf-empty" hidden>No books yet. Add some to the <code>books</code> folder.</p>
+</main>
+
+<!-- ───────── Reader ───────── -->
+<section id="reader-view" hidden>
+  <div class="reader-bar">
+    <button class="icon-btn" id="btn-close" aria-label="Back to the shelf"></button>
+    <div class="reader-title" id="reader-title"></div>
+    <div class="reader-count" id="reader-count"></div>
+    <button class="icon-btn" id="btn-sound" aria-label="Sound on or off"></button>
+    <button class="icon-btn" id="btn-full" aria-label="Full screen"></button>
+  </div>
+  <div class="stage" id="stage">
+    <button class="nav-btn nav-prev" id="btn-prev" aria-label="Previous page"></button>
+    <div class="book-holder" id="book-holder"></div>
+    <button class="nav-btn nav-next" id="btn-next" aria-label="Next page"></button>
+    <div class="loading" id="loading"><div class="spinner"></div></div>
+  </div>
+</section>
+
+<script src="vendor/page-flip.browser.js"></script>
+<script src="books/books.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
