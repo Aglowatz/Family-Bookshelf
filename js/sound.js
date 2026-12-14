@@ -64,6 +64,8 @@
     },
     /* a soft wooden "pop" for buttons */
     tap: function () { tone('sine', 620, 300, 0.09, 0.22); },
+    /* a springy hop for the animals */
+    boing: function () { tone('sine', 260, 620, 0.16, 0.2); tone('sine', 620, 420, 0.12, 0.12, 0.15); },
     /* page turn: a quick swish of paper, then it settles */
     pageTurn: function () {
       paper(0.34, 900, 3200, 0.5);

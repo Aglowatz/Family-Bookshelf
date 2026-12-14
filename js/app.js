@@ -24,6 +24,9 @@
   const shelf = $('shelf');
   function renderShelf() {
     shelf.innerHTML = '';
+    const rows = document.createElement('div');
+    rows.className = 'shelf-rows';
+    shelf.appendChild(rows);
     $('shelf-empty').hidden = BOOKS.length > 0;
     BOOKS.forEach((book, i) => {
       const b = document.createElement('button');
@@ -37,11 +40,11 @@
       img.draggable = false;
       b.appendChild(img);
       b.addEventListener('click', () => {
-        b.classList.add('picked');
+        if (opening) return;
         Sound.openBook();
-        setTimeout(() => { b.classList.remove('picked'); openBook(book, true); }, 160);
+        openBook(book, true, img);
       });
-      shelf.appendChild(b);
+      rows.appendChild(b);
     });
   }
 
@@ -55,15 +58,23 @@
   let layoutKey = '';
   let spreadMode = false;
   let endPageUrl = null;
+  let endpaperUrl = null;
+  let pageW = 0;
+  let lastIndex = 0;
 
-  /* The closing page that the app adds after the story. */
-  function makeEndPage(ratio) {
+  /* Pages the app adds after the story: a back cover that says "The End",
+     and (only when needed to keep the pages paired up) a patterned endpaper. */
+  function paper(ratio) {
     const w = 900, h = Math.round(w / ratio);
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d');
     const bg = g.createRadialGradient(w / 2, h * .45, 40, w / 2, h * .45, h * .8);
     bg.addColorStop(0, '#fff8e6'); bg.addColorStop(1, '#f0dcae');
     g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    return { c, g, w, h };
+  }
+  function makeEndPage(ratio) {
+    const { c, g, w, h } = paper(ratio);
     g.strokeStyle = '#c9a25a'; g.lineWidth = 6;
     g.strokeRect(46, 46, w - 92, h - 92);
     g.lineWidth = 2; g.strokeRect(62, 62, w - 124, h - 124);
@@ -72,6 +83,14 @@
     g.fillText('The End', w / 2, h * .46);
     g.fillStyle = '#c9a25a';
     star(g, w / 2, h * .58, 34); star(g, w / 2 - 110, h * .575, 18); star(g, w / 2 + 110, h * .575, 18);
+    return c.toDataURL('image/jpeg', .88);
+  }
+  function makeEndpaper(ratio) {
+    const { c, g, w, h } = paper(ratio);
+    g.fillStyle = 'rgba(201, 162, 90, .35)';
+    for (let y = 90, row = 0; y < h; y += 130, row++) {
+      for (let x = (row % 2 ? 140 : 75); x < w; x += 130) star(g, x, y, row % 2 ? 13 : 20);
+    }
     return c.toDataURL('image/jpeg', .88);
   }
   function star(g, x, y, r) {
@@ -83,25 +102,68 @@
     g.closePath(); g.fill();
   }
 
-  function openBook(book, pushHistory) {
+  let opening = false;
+
+  function openBook(book, pushHistory, fromImg) {
+    if (closeTimer) finishClose();
     current = book;
     endPageUrl = makeEndPage(book.ratio);
+    endpaperUrl = makeEndpaper(book.ratio);
     $('reader-title').textContent = book.title;
-    shelfView.hidden = true;
     readerView.hidden = false;
     if (pushHistory) history.pushState({ book: book.id }, '', '#' + book.id);
     let start = parseInt(store.get('fb.page.' + book.id) || '0', 10) || 0;
     if (start >= book.pages.length) start = 0;        // finished last time: start over
-    buildFlip(start);
+    const m = buildFlip(start);
+
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!fromImg || still) { shelfView.hidden = true; return; }
+
+    /* The cover lifts off the shelf, flies to the middle and grows; then the real book fades in under it. */
+    opening = true;
+    readerView.classList.add('entering');
+    const from = fromImg.getBoundingClientRect();
+    const st = stage.getBoundingClientRect();
+    const cs = getComputedStyle(stage);
+    const cx = st.left + st.width / 2;
+    const cy = st.top + parseFloat(cs.paddingTop) + (st.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / 2;
+    const fly = fromImg.cloneNode();
+    fly.className = 'fly-cover';
+    fly.style.cssText = 'left:' + from.left + 'px;top:' + from.top + 'px;width:' + from.width + 'px;height:' + from.height + 'px;';
+    document.body.appendChild(fly);
+    fromImg.parentNode.classList.add('lifted');
+    const dx = cx - (from.left + from.width / 2), dy = cy - (from.top + from.height / 2);
+    const scale = m.pageH / from.height;
+    const anim = fly.animate([
+      { transform: 'translate(0,0) scale(1) rotate(0deg)', offset: 0 },
+      { transform: 'translate(' + dx * .25 + 'px,' + (dy * .25 - 40) + 'px) scale(' + (1 + (scale - 1) * .2) + ') rotate(-7deg)', offset: .3 },
+      { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + scale * 1.04 + ') rotate(2deg)', offset: .82 },
+      { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + scale + ') rotate(0deg)', offset: 1 }
+    ], { duration: 720, easing: 'cubic-bezier(.45,.05,.3,1)', fill: 'forwards' });
+    setTimeout(() => readerView.classList.remove('entering'), 330);
+    anim.onfinish = () => {
+      shelfView.hidden = true;
+      fromImg.parentNode.classList.remove('lifted');
+      fly.classList.add('fade');
+      setTimeout(() => { fly.remove(); opening = false; }, 260);
+    };
+  }
+
+  let closeTimer = null;
+  function finishClose() {
+    clearTimeout(closeTimer); closeTimer = null;
+    destroyFlip();
+    readerView.hidden = true;
+    readerView.classList.remove('leaving');
   }
 
   function closeBook(fromHistory) {
     if (!current) return;
     Sound.closeBook();
-    destroyFlip();
     current = null;
-    readerView.hidden = true;
     shelfView.hidden = false;
+    readerView.classList.add('leaving');
+    closeTimer = setTimeout(finishClose, 230);
     if (document.fullscreenElement || document.webkitFullscreenElement) exitFull();
     if (!fromHistory) {
       if (history.state && history.state.book) history.back();
@@ -134,6 +196,7 @@
     const m = measure();
     layoutKey = m.spread + ':' + m.pageW + ':' + m.pageH;
     spreadMode = m.spread;
+    pageW = m.pageW;
     holder.style.width = m.boxW + 'px';
     holder.style.height = m.pageH + 'px';
     const el = document.createElement('div');
@@ -141,7 +204,24 @@
     $('loading').hidden = false;
 
     const book = current;
-    const urls = book.pages.map((p) => 'books/' + book.id + '/' + p).concat([endPageUrl]);
+    const urls = book.pages.map((p) => 'books/' + book.id + '/' + p);
+    if (urls.length % 2 === 0) urls.push(endpaperUrl);   // keeps the back cover on its own
+    urls.push(endPageUrl);
+    lastIndex = urls.length - 1;
+
+    const nodes = urls.map((u, i) => {
+      const d = document.createElement('div');
+      d.className = 'page';
+      if (i === 0 || i === lastIndex) d.setAttribute('data-density', 'hard');   // stiff covers
+      const im = document.createElement('img');
+      im.src = u; im.alt = ''; im.draggable = false;
+      d.appendChild(im);
+      el.appendChild(d);
+      return d;
+    });
+
+    holder.classList.add('no-slide');
+    setOffset(startPage);
 
     flip = new St.PageFlip(el, {
       width: 600, height: Math.round(600 / book.ratio),
@@ -156,21 +236,38 @@
       mobileScrollSupport: false,
       swipeDistance: 24
     });
-    flip.on('init', () => { $('loading').hidden = true; updateCount(); });
+    flip.on('init', () => {
+      $('loading').hidden = true; updateCount();
+      requestAnimationFrame(() => holder.classList.remove('no-slide'));
+    });
     flip.on('flip', (e) => {
       store.set('fb.page.' + book.id, String(e.data));
+      setOffset(e.data);
       updateCount();
     });
-    flip.on('changeState', (e) => { if (e.data === 'flipping') Sound.pageTurn(); });
-    flip.loadFromImages(urls);
+    flip.on('changeState', (e) => {
+      if (e.data === 'flipping') Sound.pageTurn();
+      // Leaving a cover: slide the book back to the middle while the page turns.
+      if (e.data === 'flipping' || e.data === 'user_fold') holder.style.transform = 'translateX(0)';
+      else if (e.data === 'read') setOffset(flip.getCurrentPageIndex());
+    });
+    flip.loadFromHTML(nodes);
+    return m;
+  }
+
+  /* In two-page view a closed book (front or back cover) sits in the middle of the screen. */
+  function setOffset(i) {
+    let x = 0;
+    if (spreadMode && i <= 0) x = -pageW / 2;
+    else if (spreadMode && i >= lastIndex) x = pageW / 2;
+    holder.style.transform = 'translateX(' + x + 'px)';
   }
 
   function updateCount() {
     if (!flip || !current) return;
     const total = current.pages.length;          // story pages, cover included
-    const last = flip.getPageCount() - 1;        // the added "The End" page
     const i = flip.getCurrentPageIndex();
-    const right = spreadMode && i > 0 ? Math.min(i + 1, last) : i;
+    const right = spreadMode && i > 0 ? Math.min(i + 1, lastIndex) : i;
     let label;
     if (i === 0) label = 'Cover';
     else if (i >= total) label = 'The End';
@@ -178,7 +275,7 @@
     else label = 'Page ' + i + ' of ' + (total - 1);
     $('reader-count').textContent = label;
     $('btn-prev').disabled = i <= 0;
-    $('btn-next').disabled = right >= last;
+    $('btn-next').disabled = right >= lastIndex;
   }
 
   function next() { if (flip) flip.flipNext(); }

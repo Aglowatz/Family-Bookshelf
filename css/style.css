@@ -28,14 +28,15 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 
 /* ───────── Shelf ───────── */
 #shelf-view {
+  position: relative; isolation: isolate;
   min-height: 100%;
-  padding: max(14px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  background:
-    radial-gradient(120% 80% at 50% 0%, rgba(255, 214, 150, .16), transparent 60%),
-    linear-gradient(#24150b, #130a05);
+  display: flex; flex-direction: column;
+  overflow-x: hidden;
+  padding: max(14px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  background: linear-gradient(#141a5e 0%, #3a2a8c 38%, #8a3f9c 66%, #e26a8d 86%, #ffb26b 100%);
 }
 .shelf-head {
-  max-width: 1100px; margin: 0 auto 14px;
+  width: 100%; max-width: 1100px; margin: 0 auto;
   display: flex; align-items: center; justify-content: center; position: relative;
 }
 .shelf-head h1 {
@@ -47,26 +48,40 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   box-shadow: inset 0 1px 0 rgba(255,255,255,.7), inset 0 -2px 0 rgba(0,0,0,.25), 0 4px 10px rgba(0,0,0,.5);
   text-shadow: 0 1px 0 rgba(255,255,255,.5);
 }
-.shelf-head .icon-btn { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+.shelf-head .icon-btn { position: absolute; right: 0; top: 50%; transform: translateY(-50%); background: rgba(20, 10, 60, .45); }
 
+.case-wrap { position: relative; width: 100%; max-width: 1100px; margin: clamp(40px, 7vw, 64px) auto 0; }
 .bookcase {
-  max-width: 1100px; margin: 0 auto;
-  padding: 16px;
+  --cols: 5;
+  --gap: clamp(8px, 2.6cqw, 30px);
+  --cw: min(210px, calc((100cqw - (var(--cols) + 1) * var(--gap)) / var(--cols)));
+  --ch: calc(var(--cw) * 4 / 3);
+  --plank: clamp(16px, 2.4cqw, 26px);
+  --rowh: calc(var(--ch) + clamp(20px, 3.4cqw, 38px) + var(--plank));
+  position: relative; z-index: 1;
+  padding: clamp(8px, 1.6vw, 16px);
   border-radius: 18px;
   background:
     repeating-linear-gradient(92deg, rgba(0,0,0,.10) 0 2px, transparent 2px 9px),
     linear-gradient(90deg, var(--wood-dark), var(--wood) 12%, var(--wood) 88%, var(--wood-dark));
-  box-shadow: inset 0 2px 0 rgba(255,255,255,.15), inset 0 -3px 0 rgba(0,0,0,.4), 0 18px 40px rgba(0,0,0,.6);
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.15), inset 0 -3px 0 rgba(0,0,0,.4), 0 18px 40px rgba(0,0,0,.55);
 }
+@media (max-width: 620px) { .bookcase { --cols: 3; } }   /* phones: 5 across would be too small to tap */
 .shelf {
+  container-type: inline-size;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 2px rgba(0,0,0,.45), inset 0 10px 24px rgba(0,0,0,.6);
+  background: var(--back);
+}
+.shelf-rows {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--cw), 1fr));
+  grid-template-columns: repeat(var(--cols), 1fr);
   grid-auto-rows: var(--rowh);
   justify-items: center; align-items: end;
-  column-gap: clamp(8px, 2.4vw, 26px);
-  padding: 0 clamp(8px, 2.4vw, 26px);
+  column-gap: var(--gap);
+  padding: 0 var(--gap);
   min-height: calc(var(--rowh) * 2);
-  border-radius: 8px;
+  border-radius: inherit;
   background:
     /* the plank at the bottom of every row */
     linear-gradient(to bottom,
@@ -78,9 +93,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
       #2a170b var(--rowh)) 0 0 / 100% var(--rowh),
     /* shadow that each plank casts on the back panel */
     linear-gradient(to bottom, rgba(0,0,0,.55), transparent 38px) 0 0 / 100% var(--rowh),
-    repeating-linear-gradient(90deg, rgba(255,255,255,.025) 0 3px, transparent 3px 14px),
-    var(--back);
-  box-shadow: inset 0 0 0 2px rgba(0,0,0,.45), inset 0 10px 24px rgba(0,0,0,.6);
+    repeating-linear-gradient(90deg, rgba(255,255,255,.025) 0 3px, transparent 3px 14px);
 }
 .book {
   position: relative;
@@ -88,10 +101,11 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   margin-bottom: var(--plank);
   border-radius: 3px 7px 7px 3px;
   transform-origin: 50% 100%;
-  transition: transform .18s cubic-bezier(.3,1.5,.5,1), box-shadow .18s;
+  transition: transform .18s cubic-bezier(.3,1.5,.5,1), box-shadow .18s, opacity .12s;
   box-shadow: 0 2px 0 #0008, 6px 6px 14px rgba(0,0,0,.6);
   animation: book-in .45s backwards cubic-bezier(.3,1.4,.5,1);
 }
+.book.lifted { opacity: 0; }
 .book img {
   display: block; width: 100%; height: 100%; object-fit: cover;
   border-radius: inherit; pointer-events: none; -webkit-user-drag: none;
@@ -106,9 +120,100 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   .book:hover { transform: translateY(-12px) rotate(-2deg) scale(1.04); box-shadow: 0 2px 0 #0008, 10px 18px 26px rgba(0,0,0,.6); }
 }
 .book:focus-visible { outline: 3px solid var(--brass); outline-offset: 4px; }
-.book:active, .book.picked { transform: translateY(-6px) scale(.96); }
+.book:active { transform: translateY(-6px) scale(.96); }
 @keyframes book-in { from { opacity: 0; transform: translateY(-30px) rotate(4deg); } }
-.shelf-empty { text-align: center; opacity: .8; }
+.shelf-empty { text-align: center; opacity: .9; }
+
+/* the cover that flies from the shelf to the middle of the screen */
+.fly-cover {
+  position: fixed; z-index: 50; object-fit: cover; pointer-events: none;
+  border-radius: 3px 7px 7px 3px; transform-origin: 50% 50%;
+  box-shadow: 0 20px 40px rgba(0,0,0,.6);
+  transition: opacity .25s;
+}
+.fly-cover.fade { opacity: 0; }
+
+/* ───────── Fun things around the shelf ───────── */
+.emo { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; line-height: 1; display: inline-block; }
+.sky { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.sky .stars { position: absolute; inset: 0 0 35% 0; background-repeat: repeat; animation: twinkle 4s ease-in-out infinite alternate; }
+.sky .stars.a {
+  background-image: radial-gradient(1.6px 1.6px at 20px 30px, #fff, transparent), radial-gradient(1.2px 1.2px at 110px 80px, #fff, transparent),
+    radial-gradient(2px 2px at 170px 20px, #ffe9a8, transparent), radial-gradient(1.3px 1.3px at 60px 140px, #fff, transparent);
+  background-size: 220px 190px;
+}
+.sky .stars.b {
+  background-image: radial-gradient(1.4px 1.4px at 40px 100px, #fff, transparent), radial-gradient(2.2px 2.2px at 140px 150px, #cfe3ff, transparent),
+    radial-gradient(1.2px 1.2px at 200px 60px, #fff, transparent);
+  background-size: 260px 230px; animation-delay: -2s; animation-duration: 5.5s;
+}
+@keyframes twinkle { from { opacity: .35; } to { opacity: 1; } }
+
+.floater { position: absolute; will-change: transform; }
+.moon { top: 11%; right: 2.5%; font-size: clamp(44px, 8vw, 84px); filter: drop-shadow(0 0 22px rgba(255, 240, 180, .7)); animation: rock 7s ease-in-out infinite alternate; }
+.rainbow { bottom: 15%; left: -1.5%; font-size: clamp(54px, 11vw, 130px); opacity: .9; animation: rock 9s ease-in-out infinite alternate; }
+.cloud { left: 0; font-size: clamp(40px, 7vw, 76px); opacity: .85; animation: drift linear infinite; }
+.balloon { left: 4%; bottom: 0; font-size: clamp(34px, 5vw, 56px); animation: rise 19s ease-in infinite; }
+.balloon.two { left: auto; right: 6%; animation-delay: -9s; animation-duration: 24s; }
+.rocket { left: 0; bottom: 0; font-size: clamp(34px, 5vw, 58px); animation: rocket 21s linear infinite; animation-delay: -6s; }
+.butterfly { left: 0; top: 0; font-size: clamp(24px, 3.4vw, 38px); animation: flutter 23s ease-in-out infinite; }
+.butterfly > span { display: inline-block; animation: flap .35s ease-in-out infinite alternate; }
+.spark { font-size: clamp(16px, 2.4vw, 26px); animation: pulse 2.6s ease-in-out infinite; }
+@keyframes rock { from { transform: rotate(-6deg); } to { transform: rotate(6deg) translateY(6px); } }
+@keyframes drift { from { transform: translateX(-20vw); } to { transform: translateX(110vw); } }
+@keyframes rise {
+  0% { transform: translate(0, 20vh); opacity: 0; } 8% { opacity: 1; }
+  50% { transform: translate(3vw, -55vh); } 92% { opacity: 1; }
+  100% { transform: translate(-2vw, -125vh); opacity: 0; }
+}
+@keyframes rocket {
+  0%, 62% { transform: translate(-15vw, 10vh); }
+  100% { transform: translate(115vw, -110vh); }
+}
+@keyframes flutter {
+  0% { transform: translate(-8vw, 30vh); } 20% { transform: translate(22vw, 12vh); }
+  40% { transform: translate(48vw, 34vh); } 60% { transform: translate(70vw, 10vh); }
+  80% { transform: translate(92vw, 28vh); } 100% { transform: translate(112vw, 14vh); }
+}
+@keyframes flap { from { transform: scaleX(1); } to { transform: scaleX(.45); } }
+@keyframes pulse { 0%, 100% { transform: scale(.5) rotate(0); opacity: .3; } 50% { transform: scale(1.15) rotate(20deg); opacity: 1; } }
+
+/* friends sitting on top of the bookcase and peeking round its sides */
+.sitter, .peeker, .walker { cursor: pointer; }
+.sitter { position: absolute; bottom: calc(100% - .16em); font-size: clamp(38px, 7vw, 66px); transform-origin: 50% 100%; animation: bob 3.2s ease-in-out infinite alternate; }
+.sitter.s1 { left: 5%; } .sitter.s2 { right: 5%; animation-delay: -1.3s; } .sitter.s3 { left: 22%; font-size: clamp(26px, 4.6vw, 44px); animation-delay: -2.1s; }
+.sitter.s4 { right: 23%; font-size: clamp(26px, 4.6vw, 44px); animation-delay: -.6s; }
+.peeker { position: absolute; z-index: 0; top: 30%; font-size: 96px; display: none; }
+.peeker > span { display: inline-block; }
+.peeker.left { right: calc(100% - 96px); animation: peek-l 11s ease-in-out infinite; }
+.peeker.left > span { transform: scaleX(-1); }            /* face the books */
+.peeker.right { left: calc(100% - 96px); top: 56%; animation: peek-r 13s ease-in-out infinite; animation-delay: -5s; }
+@media (min-width: 1320px) { .peeker { display: block; } }
+@media (max-width: 700px) { .moon { display: none; } }
+@keyframes bob { from { transform: rotate(-4deg); } to { transform: rotate(4deg) translateY(-3px); } }
+@keyframes peek-l { 0%, 50%, 100% { transform: translateX(0) rotate(0); } 60%, 88% { transform: translateX(-74px) rotate(-8deg); } }
+@keyframes peek-r { 0%, 50%, 100% { transform: translateX(0) rotate(0); } 60%, 88% { transform: translateX(74px) rotate(8deg); } }
+.hop { animation: hop .6s cubic-bezier(.3,1.6,.5,1) !important; }
+@keyframes hop { 0% { transform: translateY(0) scale(1); } 35% { transform: translateY(-38px) scale(1.25) rotate(-12deg); } 70% { transform: translateY(0) scale(.92, 1.08); } 100% { transform: translateY(0) scale(1); } }
+
+/* the grassy hill at the bottom, with a little parade */
+.ground {
+  position: relative; flex: none;
+  height: clamp(110px, 17vw, 170px);
+  margin: auto calc(-1 * max(12px, env(safe-area-inset-right))) 0 calc(-1 * max(12px, env(safe-area-inset-left)));
+  padding-top: 26px;
+  overflow: hidden;
+  background:
+    radial-gradient(60% 150% at 20% 135%, #2f9e62 60%, transparent 60.5%),
+    radial-gradient(70% 150% at 82% 145%, #258a55 60%, transparent 60.5%),
+    radial-gradient(90% 120% at 50% 150%, #1c6f47 62%, transparent 62.5%);
+}
+.walker { position: absolute; left: 0; bottom: 8px; font-size: clamp(34px, 5.4vw, 60px); animation: walk linear infinite; }
+.walker > span { display: inline-block; transform-origin: 50% 100%; animation: waddle .7s ease-in-out infinite alternate; }
+.walker.plant { animation: none; bottom: 2px; cursor: default; }
+.walker.plant > span { animation: bob 4s ease-in-out infinite alternate; }
+@keyframes walk { from { transform: translateX(108vw); } to { transform: translateX(-18vw); } }
+@keyframes waddle { from { transform: rotate(-5deg) translateY(0); } to { transform: rotate(5deg) translateY(-5px); } }
 
 /* ───────── Buttons ───────── */
 .icon-btn {
@@ -128,7 +233,10 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   display: flex; flex-direction: column;
   background: radial-gradient(90% 70% at 50% 45%, #4a2e19, #1a0e07 75%);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  z-index: 10; transition: opacity .3s;
 }
+#reader-view.entering { opacity: 0; }
+#reader-view.leaving { opacity: 0; transition-duration: .22s; pointer-events: none; }
 .reader-bar {
   flex: none; display: flex; align-items: center; gap: 10px;
   padding: 8px 10px;
@@ -140,7 +248,10 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
   display: flex; align-items: center; justify-content: center;
   padding: 4px 10px 14px;
 }
-.book-holder { position: relative; filter: drop-shadow(0 18px 26px rgba(0,0,0,.65)); }
+.book-holder { position: relative; filter: drop-shadow(0 18px 26px rgba(0,0,0,.65)); transition: transform .6s cubic-bezier(.4,0,.2,1); }
+.book-holder.no-slide { transition: none; }
+.page { background: #f4e7c8; overflow: hidden; }
+.page img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
 .book-holder .stf__parent { margin: 0 auto; }
 .nav-btn {
   position: absolute; top: 50%; z-index: 5;
@@ -161,6 +272,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .book, .spinner { animation: none; }
+  .book, .spinner, .sky *, .sitter, .peeker, .walker, .walker > span { animation: none !important; }
+  .walker:not(.plant), .rocket, .balloon, .butterfly, .cloud { display: none; }
   .book { transition: none; }
 }
