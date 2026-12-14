@@ -14,7 +14,6 @@
   const sky = document.getElementById('sky');
   sky.innerHTML = '<div class="stars a"></div><div class="stars b"></div>';
   sky.appendChild(el('floater moon', '🌙'));
-  sky.appendChild(el('floater rainbow', '🌈'));
   [[7, 95, -20], [21, 130, -75], [36, 110, -50]].forEach(([top, secs, delay]) =>
     sky.appendChild(el('floater cloud', '☁️', 'top:' + top + '%;animation-duration:' + secs + 's;animation-delay:' + delay + 's')));
   sky.appendChild(el('floater balloon', '🎈'));
@@ -35,6 +34,7 @@
 
   /* Parade along the grass. */
   const ground = document.getElementById('ground');
+  ground.innerHTML = '<div class="rainbow-arc"></div><div class="hills"></div>';
   const parade = [['🐘', 62, -8], ['🐢', 95, -40], ['🐇', 38, -21], ['🦆', 54, -47], ['🐕', 46, -3], ['🦔', 80, -66]];
   const walkers = parade.map(([emoji, secs, delay]) =>
     el('walker', emoji, 'animation-duration:' + secs + 's;animation-delay:' + delay + 's'));

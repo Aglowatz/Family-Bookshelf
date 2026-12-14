@@ -151,7 +151,6 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 
 .floater { position: absolute; will-change: transform; }
 .moon { top: 11%; right: 2.5%; font-size: clamp(44px, 8vw, 84px); filter: drop-shadow(0 0 22px rgba(255, 240, 180, .7)); animation: rock 7s ease-in-out infinite alternate; }
-.rainbow { bottom: 15%; left: -1.5%; font-size: clamp(54px, 11vw, 130px); opacity: .9; animation: rock 9s ease-in-out infinite alternate; }
 .cloud { left: 0; font-size: clamp(40px, 7vw, 76px); opacity: .85; animation: drift linear infinite; }
 .balloon { left: 4%; bottom: 0; font-size: clamp(34px, 5vw, 56px); animation: rise 19s ease-in infinite; }
 .balloon.two { left: auto; right: 6%; animation-delay: -9s; animation-duration: 24s; }
@@ -196,18 +195,43 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 .hop { animation: hop .6s cubic-bezier(.3,1.6,.5,1) !important; }
 @keyframes hop { 0% { transform: translateY(0) scale(1); } 35% { transform: translateY(-38px) scale(1.25) rotate(-12deg); } 70% { transform: translateY(0) scale(.92, 1.08); } 100% { transform: translateY(0) scale(1); } }
 
-/* the grassy hill at the bottom, with a little parade */
+/* the grassy hills at the bottom, with a full rainbow standing on them and a little parade */
 .ground {
+  --rw: min(66vw, 580px);                       /* how wide the rainbow is */
+  --hill: clamp(110px, 17vw, 170px);
   position: relative; flex: none;
-  height: clamp(110px, 17vw, 170px);
+  height: calc(var(--rw) / 2 + 58px);
   margin: auto calc(-1 * max(12px, env(safe-area-inset-right))) 0 calc(-1 * max(12px, env(safe-area-inset-left)));
-  padding-top: 26px;
   overflow: hidden;
+}
+.hills {
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--hill);
   background:
     radial-gradient(60% 150% at 20% 135%, #2f9e62 60%, transparent 60.5%),
     radial-gradient(70% 150% at 82% 145%, #258a55 60%, transparent 60.5%),
-    radial-gradient(90% 120% at 50% 150%, #1c6f47 62%, transparent 62.5%);
+    radial-gradient(90% 120% at 50% 150%, #1c6f47 62%, transparent 62.5%),
+    linear-gradient(to top, #1c6f47 30px, transparent 30px);
 }
+.rainbow-arc {
+  position: absolute; left: 50%; bottom: 22px;
+  width: var(--rw); height: calc(var(--rw) / 2);
+  margin-left: calc(var(--rw) / -2);
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  background: radial-gradient(circle farthest-side at 50% 100%,
+    transparent 61.5%,
+    #9b5de5 62%, #9b5de5 67%,
+    #4d7cf3 67.5%, #4d7cf3 72.5%,
+    #2ec4e6 73%, #2ec4e6 78%,
+    #4cd97b 78.5%, #4cd97b 83.5%,
+    #ffe14d 84%, #ffe14d 89%,
+    #ff9a3c 89.5%, #ff9a3c 94.5%,
+    #ff5a5f 95%, #ff5a5f 99.5%,
+    transparent 100%);
+  filter: drop-shadow(0 0 14px rgba(255, 255, 255, .35));
+  opacity: .93;
+  animation: shimmer 5s ease-in-out infinite alternate;
+}
+@keyframes shimmer { from { opacity: .8; filter: drop-shadow(0 0 6px rgba(255,255,255,.2)); } to { opacity: .97; filter: drop-shadow(0 0 20px rgba(255,255,255,.5)); } }
 .walker { position: absolute; left: 0; bottom: 8px; font-size: clamp(34px, 5.4vw, 60px); animation: walk linear infinite; }
 .walker > span { display: inline-block; transform-origin: 50% 100%; animation: waddle .7s ease-in-out infinite alternate; }
 .walker.plant { animation: none; bottom: 2px; cursor: default; }
@@ -272,7 +296,7 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; background: 
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .book, .spinner, .sky *, .sitter, .peeker, .walker, .walker > span { animation: none !important; }
+  .book, .spinner, .sky *, .sitter, .peeker, .walker, .walker > span, .rainbow-arc { animation: none !important; }
   .walker:not(.plant), .rocket, .balloon, .butterfly, .cloud { display: none; }
   .book { transition: none; }
 }
