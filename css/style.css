@@ -498,7 +498,10 @@ body.shared #btn-menu, body.shared .shelf-empty { display: none !important; }
 }
 .shelf-head .icon-btn { position: absolute; }
 
-/* microphone level while recording */
-.rec-meter { width: min(320px, 70%); height: 8px; border-radius: 999px; background: rgba(255, 240, 210, .18); overflow: hidden; visibility: hidden; }
-.rec-meter.on { visibility: visible; }
+/* microphone choice and live level */
+.rec-mic { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; width: 100%; max-width: 560px; font-weight: 700; font-size: 14px; }
+.rec-mic select { width: auto; max-width: min(300px, 60vw); padding: 7px 10px; font-size: 14px; font-weight: 600; color: #3b2414; }
+.rec-mic.single select { pointer-events: none; }
+.rec-meter { width: 110px; height: 10px; border-radius: 999px; background: rgba(255, 240, 210, .18); overflow: hidden; flex: none; }
 .rec-level { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #4cd97b, #ffe14d, #ff5a5f); transition: width .08s linear; }
+.rec-status { min-height: 2.800em; }

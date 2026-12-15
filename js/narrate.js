@@ -7,6 +7,13 @@
 
   let s = null;        // everything about the open recording session
 
+  const MIC_KEY = 'fb.mic';
+  const savedMic = () => { try { return localStorage.getItem(MIC_KEY) || ''; } catch (e) { return ''; } };
+  const saveMic = (id) => { try { localStorage.setItem(MIC_KEY, id); } catch (e) { /* not remembered */ } };
+  const micRequest = (id, exact) => ({
+    audio: Object.assign({ echoCancellation: true, noiseSuppression: true }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {})
+  });
+
   /* How the microphone is captured. Whatever the browser records is then converted to MP3,
      because MP3 is the one sound format that plays on every phone, tablet and computer. */
   function pickFormat() {
@@ -76,17 +83,17 @@
         msg.textContent = 'This browser cannot record sound. Try a current version of Safari, Chrome or Edge.'; msg.hidden = false; return;
       }
       let stream, pages, audio;
-      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+      try { stream = await navigator.mediaDevices.getUserMedia(micRequest(savedMic(), false)); }
       catch (e) { msg.textContent = 'The microphone is needed to record. Allow it when your browser asks (or in its site settings), then try again.'; msg.hidden = false; go.disabled = false; return; }
       try { [pages, audio] = await Promise.all([book.pageUrls(), book.audioUrls()]); }
       catch (e) { stream.getTracks().forEach((t) => t.stop()); msg.textContent = e.message; msg.hidden = false; go.disabled = false; return; }
       const AC = window.AudioContext || window.webkitAudioContext;
       const ctx = new AC();
       const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
-      ctx.createMediaStreamSource(stream).connect(analyser);
+      const source = ctx.createMediaStreamSource(stream); source.connect(analyser);
       loadEncoder().catch(() => {});                         // start fetching the MP3 encoder now
       s = { book: book, stream: stream, fmt: fmt, pages: pages, audio: audio, page: 0, rec: null, chunks: [], timer: null, started: 0, busy: false,
-            onClose: onClose, player: new Audio(), ctx: ctx, analyser: analyser, heard: 0 };
+            onClose: onClose, player: new Audio(), ctx: ctx, analyser: analyser, source: source, heard: 0, levelTimer: null };
       build(root);
     });
   }
@@ -101,7 +108,23 @@
     s.img = el('img', 'rec-page'); s.img.alt = ''; stage.appendChild(s.img);
     s.label = el('div', 'rec-label');
     s.status = el('div', 'rec-status');
-    s.meter = el('div', 'rec-meter'); s.level = el('div', 'rec-level'); s.meter.appendChild(s.level);
+    s.micRow = el('label', 'rec-mic');
+    s.micRow.appendChild(el('span', null, 'Microphone'));
+    s.mic = el('select', 'text-input'); s.micRow.appendChild(s.mic);
+    s.meter = el('div', 'rec-meter on'); s.level = el('div', 'rec-level'); s.meter.appendChild(s.level);
+    s.micRow.appendChild(s.meter);
+    s.mic.addEventListener('change', () => switchMic(s.mic.value));
+    listMics();
+    if (navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listMics);
+    // the bar shows what the chosen microphone hears, all the time, so the right one is easy to find
+    const wave = new Uint8Array(s.analyser.fftSize);
+    s.levelTimer = setInterval(() => {
+      if (!s) return;
+      s.analyser.getByteTimeDomainData(wave);
+      let peak = 0; for (let i = 0; i < wave.length; i++) peak = Math.max(peak, Math.abs(wave[i] - 128) / 128);
+      s.heard = Math.max(s.heard, peak);
+      s.level.style.width = Math.min(100, Math.round(Math.sqrt(peak) * 100)) + '%';
+    }, 80);
     const controls = el('div', 'rec-controls');
     s.prev = el('button', 'pill ghost', 'Back');
     s.recBtn = el('button', 'rec-btn'); s.recBtn.setAttribute('aria-label', 'Record');
@@ -109,7 +132,7 @@
     s.next = el('button', 'pill', 'Next page');
     controls.append(s.prev, s.play, s.recBtn, s.next);
     s.dots = el('div', 'rec-dots');
-    root.append(top, stage, s.label, s.meter, s.status, controls, s.dots);
+    root.append(top, stage, s.label, s.micRow, s.status, controls, s.dots);
 
     s.prev.addEventListener('click', () => go(-1));
     s.next.addEventListener('click', () => go(1));
@@ -125,6 +148,36 @@
     show();
   }
 
+  /* Fill the microphone list. Names are only available once the browser has permission. */
+  async function listMics() {
+    if (!s) return;
+    let devices = [];
+    try { devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch (e) { /* list stays empty */ }
+    if (!s) return;
+    const track = s.stream.getAudioTracks()[0];
+    const current = (track && track.getSettings && track.getSettings().deviceId) || '';
+    s.mic.innerHTML = '';
+    devices.forEach((d, i) => { const o = el('option', null, d.label || 'Microphone ' + (i + 1)); o.value = d.deviceId; s.mic.appendChild(o); });
+    if (current) s.mic.value = current;
+    s.micRow.classList.toggle('single', devices.length < 2);
+  }
+
+  async function switchMic(id) {
+    if (!s || s.rec || s.busy) return;
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia(micRequest(id, true)); }
+    catch (e) { s.status.textContent = 'That microphone could not be used. Choose another one.'; listMics(); return; }
+    if (!s) { stream.getTracks().forEach((t) => t.stop()); return; }
+    s.stream.getTracks().forEach((t) => t.stop());
+    try { s.source.disconnect(); } catch (e) { /* already disconnected */ }
+    s.stream = stream;
+    s.source = s.ctx.createMediaStreamSource(stream); s.source.connect(s.analyser);
+    if (s.ctx.state === 'suspended') s.ctx.resume();
+    s.heard = 0;
+    saveMic(id);
+    s.status.textContent = 'Microphone changed. Say something: the bar should move.';
+  }
+
   function show() {
     const n = s.book.pageCount;
     s.img.src = s.pages[s.page];
@@ -135,6 +188,7 @@
     s.next.textContent = s.page === n - 1 ? 'Finish' : 'Next page';
     s.play.disabled = !s.audio[s.page] || !!s.rec || s.busy;
     s.recBtn.disabled = s.busy;
+    s.mic.disabled = !!s.rec || s.busy;
     s.recBtn.classList.toggle('on', !!s.rec);
     s.dots.innerHTML = '';
     for (let i = 0; i < n; i++) s.dots.appendChild(el('span', 'rec-dot' + (s.audio[i] ? ' has' : '') + (i === s.page ? ' here' : '')));
@@ -160,18 +214,12 @@
     s.rec = rec; s.started = Date.now(); s.heard = 0;
     if (s.ctx.state === 'suspended') s.ctx.resume();
     rec.start();
-    s.meter.classList.add('on');
-    const wave = new Uint8Array(s.analyser.fftSize);
     s.timer = setInterval(() => {
-      s.analyser.getByteTimeDomainData(wave);
-      let peak = 0; for (let i = 0; i < wave.length; i++) peak = Math.max(peak, Math.abs(wave[i] - 128) / 128);
-      s.heard = Math.max(s.heard, peak);
-      s.level.style.width = Math.min(100, Math.round(Math.sqrt(peak) * 100)) + '%';
       const secs = Math.floor((Date.now() - s.started) / 1000);
       s.status.textContent = 'Recording… ' + Math.floor(secs / 60) + ':' + (secs % 60 < 10 ? '0' : '') + (secs % 60) + '   Tap the button again when you finish the page.';
-      if (secs >= 3 && s.heard < 0.02) s.status.textContent = 'Recording… but no sound is reaching the microphone. Check it is not muted and that the right microphone is chosen.';
+      if (secs >= 3 && s.heard < 0.02) s.status.textContent = 'Recording… but no sound is reaching this microphone. Stop, then choose a different one in the Microphone list.';
       if (secs >= MAX_SECONDS) stop();
-    }, 100);
+    }, 200);
     show();
     s.status.textContent = 'Recording…';
   }
@@ -179,7 +227,6 @@
   function stop() {
     if (!s.rec) return;
     clearInterval(s.timer);
-    s.meter.classList.remove('on'); s.level.style.width = '0';
     try { s.rec.stop(); } catch (e) { finish(); }
   }
 
@@ -196,7 +243,7 @@
         const mp3 = await toMp3(raw, s.ctx);
         if (mp3.silent) {
           s.busy = false; show();
-          s.status.textContent = 'We could not hear anything in that recording. Check that your microphone is not muted and that the right one is chosen, then try again.';
+          s.status.textContent = 'We could not hear anything in that recording. Choose a different microphone in the list (the bar moves when one can hear you), then try again.';
           return;
         }
         blob = mp3.blob; ext = 'mp3';
@@ -212,7 +259,8 @@
 
   function close(onClose) {
     if (s) {
-      clearInterval(s.timer);
+      clearInterval(s.timer); clearInterval(s.levelTimer);
+      if (navigator.mediaDevices.removeEventListener) navigator.mediaDevices.removeEventListener('devicechange', listMics);
       if (s.rec) { s.rec.onstop = null; try { s.rec.stop(); } catch (e) { /* already stopped */ } }
       s.player.pause();
       s.stream.getTracks().forEach((t) => t.stop());      // lets go of the microphone
