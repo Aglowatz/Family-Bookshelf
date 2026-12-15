@@ -4,9 +4,9 @@ A private bookshelf of homemade storybooks for family and friends. Tap a book, f
 
 ## Status
 
-Phase 3 (part one): members add books by choosing a PDF (converted to pictures in their own
-browser), keep them private or put them in the shared library, and send them to chosen members,
-who see them marked NEW. The admin has an invite screen. Share links come next.
+Phase 3: members add books by choosing a PDF (converted to pictures in their own browser), keep
+them private or put them in the shared library, send them to chosen members (marked NEW), and
+create share links that open one book without signing in. The admin can invite and remove people.
 
 ## How it runs
 
@@ -21,6 +21,7 @@ who see them marked NEW. The admin has an invite screen. Share links come next.
 - `js/manage.js`, `js/pdfconvert.js` — adding, editing and deleting books; PDF conversion; invites
 - `js/deco.js` — the sky, animals and rainbow around the shelf
 - `supabase/` — database setup, permission rules and their tests
+- `supabase/functions/bookshelf/` — the server function behind share links and member removal
 - `js/sound.js` — sound effects, generated in the browser (no audio files)
 - `vendor/page-flip.browser.js` — the page-turn library (StPageFlip, MIT license)
 - `tools/convert.py` — turns storybook PDFs into compressed page pictures

@@ -19,7 +19,10 @@
     let books = [];                     // from books/books.js
     const added = [];                   // books added in this visit (kept in memory only)
     const fakeMembers = [{ id: 'm1', name: 'Grandma' }, { id: 'm2', name: 'Uncle Sam' }, { id: 'm3', name: 'Auntie Jo' }];
-    let invites = [{ email: 'you@example.com', isAdmin: true, joined: true, name: 'Demo' }, { email: 'grandma@example.com', isAdmin: false, joined: false, name: '' }];
+    let invites = [{ email: 'you@example.com', isAdmin: true, joined: true, name: 'Demo', userId: 'me' },
+      { email: 'sam@example.com', isAdmin: false, joined: true, name: 'Uncle Sam', userId: 'm2' },
+      { email: 'grandma@example.com', isAdmin: false, joined: false, name: '', userId: null }];
+    const demoLinks = [];
 
     const all = () => books.concat(added);
     const toBook = (b, extra) => Object.assign({
@@ -74,6 +77,15 @@
       async finishBook(id, opts) { const b = added.find((x) => x.id === id); b.pending = false; b.inLibrary = opts.inLibrary; b.recipients = opts.recipients; },
       async updateBook(id, opts) { const b = added.find((x) => x.id === id); b.title = opts.title; b.inLibrary = opts.inLibrary; b.recipients = opts.recipients; },
       async deleteBook(book) { const i = added.findIndex((x) => x.id === book.id); if (i >= 0) added.splice(i, 1); },
+      async shareLinks(bookId) { return demoLinks.filter((l) => l.bookId === bookId); },
+      async createLink(bookId) { demoLinks.push({ id: newId(), bookId, token: (newId() + newId()).replace(/-/g, ''), created: new Date().toISOString() }); },
+      async revokeLink(id) { const i = demoLinks.findIndex((l) => l.id === id); if (i >= 0) demoLinks.splice(i, 1); },
+      async openShared(token) {
+        const b = all()[0];
+        if (!b || token === 'gone') throw new Error('This link is not active.');
+        return toBook(b);
+      },
+      async removeMember(userId) { invites = invites.filter((i) => i.userId !== userId); },
       async invites() { return invites; },
       async addInvite(email) { invites.push({ email, isAdmin: false, joined: false, name: '' }); },
       async removeInvite(email) { invites = invites.filter((i) => i.email !== email); }
@@ -247,11 +259,50 @@
         fail(error, 'Could not delete the book.');
       },
 
-      /* invitations (admin) */
+      /* share links: anyone with the link can read that one book without signing in */
+      async shareLinks(bookId) {
+        const { data, error } = await sb.from('share_links').select('id, token, created_at').eq('book_id', bookId).order('created_at');
+        fail(error, 'Could not load the share links.');
+        return data.map((d) => ({ id: d.id, token: d.token, created: d.created_at }));
+      },
+      async createLink(bookId) {
+        const { error } = await sb.from('share_links').insert({ book_id: bookId, created_by: api.uid });
+        fail(error, 'Could not create a share link.');
+      },
+      async revokeLink(id) {
+        const { error } = await sb.from('share_links').delete().eq('id', id);
+        fail(error, 'Could not switch that link off.');
+      },
+      async openShared(token) {
+        let res, body;
+        try {
+          res = await fetch(cfg.supabaseUrl + '/functions/v1/bookshelf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', apikey: cfg.supabaseKey },
+            body: JSON.stringify({ action: 'open', token: token })
+          });
+          body = await res.json();
+        } catch (e) { console.error(e); throw new Error('Could not reach the bookshelf. Check your connection and try again.'); }
+        if (!res.ok) throw new Error(res.status === 404 ? 'This link is not active.' : 'Something went wrong. Please try again in a moment.');
+        return { id: 'shared-' + token.slice(0, 12), title: body.title, ratio: Number(body.ratio) || 0.75, pageCount: body.pageCount,
+                 coverUrl: body.cover, pageUrls: () => Promise.resolve(body.pages) };
+      },
+
+      /* invitations and members (admin) */
+      async removeMember(userId) {
+        const { data, error } = await sb.functions.invoke('bookshelf', { body: { action: 'remove-member', userId: userId } });
+        if (error) {
+          console.error(error);
+          let msg = 'Could not remove that member.';
+          try { const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (e) { /* keep the general message */ }
+          throw new Error(msg);
+        }
+        return data;
+      },
       async invites() {
         const { data, error } = await sb.rpc('invite_list');
         fail(error, 'Could not load the invite list.');
-        return data.map((d) => ({ email: d.email, isAdmin: d.is_admin, joined: d.joined, name: d.display_name || '' }));
+        return data.map((d) => ({ email: d.email, isAdmin: d.is_admin, joined: d.joined, name: d.display_name || '', userId: d.user_id || null }));
       },
       async addInvite(email) {
         const { error } = await sb.from('allowed_emails').insert({ email: email });

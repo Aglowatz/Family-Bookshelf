@@ -186,6 +186,8 @@
     right.appendChild(sharing);
     top.append(img, right); body.appendChild(top);
 
+    if (book.mine) body.appendChild(shareSection(book));
+
     const actions = el('div', 'form-actions');
     const del = el('button', 'pill danger', 'Delete book');
     const back = el('button', 'pill ghost', 'Back'); back.addEventListener('click', myBooks);
@@ -210,6 +212,37 @@
       try { await Data.deleteBook(book); await window.App.reloadShelf(); toast('Deleted.'); myBooks(); }
       catch (e) { del.textContent = 'Delete book'; problem(e); }
     });
+  }
+
+  /* share links for one book */
+  function shareSection(book) {
+    const wrap = el('div', 'form-block share-block');
+    wrap.appendChild(el('div', 'form-label', 'Share link'));
+    wrap.appendChild(el('small', 'hint', 'Anyone who has the link can read this book without signing in. Switch a link off at any time.'));
+    const list = el('div', 'book-list'); wrap.appendChild(list);
+    const make = el('button', 'pill small', 'Create a link'); wrap.appendChild(make);
+    const linkFor = (t) => location.origin + location.pathname + '#s=' + t;
+    async function refresh() {
+      let links = [];
+      try { links = await Data.shareLinks(book.id); } catch (e) { toast(e.message); }
+      list.innerHTML = '';
+      links.forEach((l) => {
+        const row = el('div', 'book-row');
+        const box = el('input', 'text-input link-box'); box.readOnly = true; box.value = linkFor(l.token);
+        box.addEventListener('focus', () => box.select());
+        const copy = el('button', 'pill small', 'Copy');
+        copy.addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(box.value); } catch (e) { box.focus(); box.select(); try { document.execCommand('copy'); } catch (e2) { /* the text is selected for manual copy */ } }
+          copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+        });
+        const off = el('button', 'pill small ghost', 'Switch off');
+        off.addEventListener('click', async () => { off.disabled = true; try { await Data.revokeLink(l.id); } catch (e) { toast(e.message); } refresh(); });
+        row.append(box, copy, off); list.appendChild(row);
+      });
+    }
+    make.addEventListener('click', async () => { make.disabled = true; try { await Data.createLink(book.id); } catch (e) { toast(e.message); } make.disabled = false; refresh(); });
+    refresh();
+    return wrap;
   }
 
   /* ───────── Invite people (admin) ───────── */
@@ -241,6 +274,17 @@
       if (!p.isAdmin && !p.joined) {
         const rm = el('button', 'pill small ghost', 'Remove');
         rm.addEventListener('click', async () => { rm.disabled = true; try { await Data.removeInvite(p.email); invitePeople(); } catch (ex) { toast(ex.message); rm.disabled = false; } });
+        row.appendChild(rm);
+      } else if (!p.isAdmin && p.joined && p.userId) {
+        // removing a member deletes their account, shelf, uploaded books and pictures
+        const rm = el('button', 'pill small danger', 'Remove member'); rm.style.marginRight = '0';
+        let armed = false;
+        rm.addEventListener('click', async () => {
+          if (!armed) { armed = true; rm.textContent = 'Tap again: deletes their books too'; setTimeout(() => { armed = false; rm.textContent = 'Remove member'; }, 5000); return; }
+          rm.disabled = true; rm.textContent = 'Removing…';
+          try { await Data.removeMember(p.userId); await window.App.reloadShelf(); toast(p.name + ' was removed.'); invitePeople(); }
+          catch (ex) { toast(ex.message); rm.disabled = false; rm.textContent = 'Remove member'; }
+        });
         row.appendChild(rm);
       }
       rows.appendChild(row);

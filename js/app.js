@@ -289,10 +289,11 @@
     Sound.closeBook();
     current = null;
     shelfView.hidden = false;
+    if (sharedMode) $('shared-card').hidden = false;
     readerView.classList.add('leaving');
     closeTimer = setTimeout(finishClose, 230);
     if (document.fullscreenElement || document.webkitFullscreenElement) exitFull();
-    if (!fromHistory) {
+    if (!fromHistory && !sharedMode) {
       if (history.state && history.state.book) history.back();
       else history.replaceState(null, '', location.pathname + location.search);
     }
@@ -489,7 +490,33 @@
   $('library-close').addEventListener('click', () => { $('library').hidden = true; });
   $('btn-google').addEventListener('click', () => { $('btn-google').disabled = true; Data.signIn(); });
 
+  /* Someone opened a share link: show that one book, with no sign-in and no shelf. */
+  let sharedMode = false;
+  async function startShared(token) {
+    sharedMode = true;
+    document.body.classList.add('shared');
+    let book;
+    try {
+      if (Data.mode === 'demo') await Data.init();
+      book = await Data.openShared(token);
+    }
+    catch (e) {
+      $('boot').hidden = true;
+      $('shared-msg').textContent = e.message;
+      $('shared-again').hidden = true;
+      $('shared-card').hidden = false;
+      return;
+    }
+    $('boot').hidden = true;
+    $('shared-msg').textContent = '“' + book.title + '” was shared with you from the Family Bookshelf.';
+    $('shared-again').hidden = false;
+    $('shared-again').onclick = () => { $('shared-card').hidden = true; Sound.openBook(); openBook(book, false); };
+    $('shared-card').hidden = false;      // a tap is needed before sound can play, so start from a button
+  }
+
   async function start() {
+    const shared = /^#s=([0-9a-f]{64}|demo|gone)$/.exec(location.hash);
+    if (shared) { startShared(shared[1]); return; }
     let who;
     try { who = await Data.init(); }
     catch (e) { console.error(e); who = { state: 'error' }; }

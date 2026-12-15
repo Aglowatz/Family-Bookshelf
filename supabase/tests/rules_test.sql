@@ -180,3 +180,28 @@ select pg_temp.expect('a member cannot read the invite screen data', pg_temp.try
 select pg_temp.expect('not signed in: cannot read the invite screen data', pg_temp.try(null, 'anon', 'select * from public.invite_list()') = -1);
 select pg_temp.expect('the admin can read the invite screen data', pg_temp.try(:A, 'authenticated', 'select * from public.invite_list()') >= 5);
 select pg_temp.expect('not signed in: cannot read send records', pg_temp.try(null, 'anon', 'select * from public.book_recipients') = -1);
+
+-- ═════════ share links ═════════
+insert into public.books (id, owner, title, folder, page_count) values
+  ('30000000-0000-0000-0000-000000000001', :E::uuid, 'Eli book', 'eli-book', 5);
+select pg_temp.expect('the uploader can make a share link',
+  pg_temp.try(:E, 'authenticated', $$insert into public.share_links (book_id, created_by) values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000e')$$) = 1);
+select pg_temp.expect('the token is long and random', (select bool_and(token ~ '^[0-9a-f]{64}$') from public.share_links));
+select pg_temp.expect('nobody can choose their own token',
+  pg_temp.try(:E, 'authenticated', $$insert into public.share_links (book_id, created_by, token) values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000e', 'guessable')$$) = -1);
+select pg_temp.expect('another member cannot make a link for someone else''s book',
+  pg_temp.try(:F, 'authenticated', $$insert into public.share_links (book_id, created_by) values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+update public.books set in_library = true where id = '30000000-0000-0000-0000-000000000001';
+select pg_temp.expect('...not even when the book is in the shared library',
+  pg_temp.try(:F, 'authenticated', $$insert into public.share_links (book_id, created_by) values ('30000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+select pg_temp.expect('another member cannot read share links', pg_temp.try(:F, 'authenticated', 'select * from public.share_links') = 0);
+select pg_temp.expect('the admin cannot read other people''s share links', pg_temp.try(:A, 'authenticated', 'select * from public.share_links') = 0);
+select pg_temp.expect('not signed in: cannot read share links', pg_temp.try(null, 'anon', 'select * from public.share_links') = -1);
+select pg_temp.expect('another member cannot switch off someone else''s link', pg_temp.try(:F, 'authenticated', 'delete from public.share_links') = 0);
+select pg_temp.expect('the uploader sees her own link', pg_temp.try(:E, 'authenticated', 'select * from public.share_links') = 1);
+select pg_temp.expect('the uploader can switch her link off', pg_temp.try(:E, 'authenticated', 'delete from public.share_links') = 1);
+insert into public.share_links (book_id, created_by) values ('30000000-0000-0000-0000-000000000001', :E::uuid);
+delete from public.books where id = '30000000-0000-0000-0000-000000000001';
+select pg_temp.expect('deleting a book switches off its links', (select count(*) = 0 from public.share_links));
+select pg_temp.expect('the admin''s invite screen now includes member ids',
+  pg_temp.try(:A, 'authenticated', 'select user_id from public.invite_list() where user_id is not null') >= 3);

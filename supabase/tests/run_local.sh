@@ -16,4 +16,6 @@ $P -f "$HERE/../001_setup.sql" >/dev/null      # twice: proves it is safe to re-
 $P -f "$HERE/../003_keep_awake.sql" >/dev/null
 $P -f "$HERE/../004_phase3.sql" >/dev/null
 $P -f "$HERE/../004_phase3.sql" >/dev/null
+$P -f "$HERE/../005_share_links.sql" >/dev/null
+$P -f "$HERE/../005_share_links.sql" >/dev/null
 $P -f "$HERE/rules_test.sql"

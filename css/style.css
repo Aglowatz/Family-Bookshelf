@@ -435,3 +435,11 @@ body.arranging #shelf-view { padding-bottom: 0; }
 .invite-form { display: flex; gap: 10px; }
 .spinner.dark { margin: 24px auto; border-color: #e3d3ae; border-top-color: #b9873a; }
 @media (max-width: 520px) { .book-form { flex-direction: column; align-items: center; } .form-fields { width: 100%; } }
+
+/* share links */
+.share-block { border-top: 1px solid #e3d3ae; padding-top: 10px; }
+.share-block .book-row { border-top: 0; padding: 4px 0; gap: 8px; }
+.link-box { flex: 1; min-width: 0; font-size: 13px; padding: 8px 10px; }
+.share-block > .pill { align-self: flex-start; }
+body.shared #btn-menu, body.shared .shelf-empty { display: none !important; }
+#shared-card .pill { margin-top: 6px; font-size: 17px; padding: 12px 26px; }
