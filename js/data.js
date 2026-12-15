@@ -1,59 +1,82 @@
 /* Everything the site knows about people, books and shelves comes through here.
    Two versions share the same shape:
      live  — the real thing: Google sign-in, Supabase database and private picture storage
-     demo  — no sign-in; reads the local books/ folder (used when index.html is opened from disk) */
+     demo  — no sign-in; reads the local books/ folder and keeps changes in this browser only
+             (used when index.html is opened from disk, or with ?demo on the end of the address) */
 (function () {
   'use strict';
 
   const pad = (n) => (n < 10 ? '0' : '') + n;
-  const pageNames = (count) => Array.from({ length: count }, (_, i) => 'p' + pad(i + 1) + '.webp');
+  const pageNames = (count, ext) => Array.from({ length: count }, (_, i) => 'p' + pad(i + 1) + '.' + ext);
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16)));
 
   /* ───────── demo ───────── */
   function demoData() {
     const KEY = 'fb.demo.shelf';
     const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } };
     const write = (v) => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (e) {} };
-    let books = [];
+    let books = [];                     // from books/books.js
+    const added = [];                   // books added in this visit (kept in memory only)
+    const fakeMembers = [{ id: 'm1', name: 'Grandma' }, { id: 'm2', name: 'Uncle Sam' }, { id: 'm3', name: 'Auntie Jo' }];
+    let invites = [{ email: 'you@example.com', isAdmin: true, joined: true, name: 'Demo' }, { email: 'grandma@example.com', isAdmin: false, joined: false, name: '' }];
+
+    const all = () => books.concat(added);
     const toBook = (b, extra) => Object.assign({
       id: b.id, title: b.title, ratio: b.ratio, pageCount: b.pages.length,
-      coverUrl: 'books/' + b.id + '/' + b.cover, hidden: false, onShelf: true,
-      pageUrls: () => Promise.resolve(b.pages.map((p) => 'books/' + b.id + '/' + p))
+      coverUrl: b.coverUrl || 'books/' + b.id + '/' + b.cover, hidden: false, onShelf: true,
+      mine: !!b.mine, inLibrary: b.inLibrary !== false, isNew: false, recipients: b.recipients || [],
+      pageUrls: () => Promise.resolve(b.pageUrls || b.pages.map((p) => 'books/' + b.id + '/' + p))
     }, extra);
-    function state() {              // saved order + anything new, in one list
-      const saved = read().filter((s) => books.some((b) => b.id === s.id));
-      books.forEach((b) => { if (!saved.some((s) => s.id === b.id)) saved.push({ id: b.id, hidden: false }); });
+    function state() {
+      const saved = read().filter((s) => all().some((b) => b.id === s.id));
+      all().forEach((b) => { if (!saved.some((s) => s.id === b.id)) saved.push({ id: b.id, hidden: false }); });
       return saved;
     }
     return {
-      mode: 'demo',
+      mode: 'demo', uid: 'me',
       init() {
         return new Promise((resolve) => {
           const s = document.createElement('script');
           s.src = 'books/books.js';
-          s.onload = s.onerror = () => { books = window.BOOKS || []; resolve({ state: 'ready', name: 'Demo', isAdmin: false }); };
+          s.onload = s.onerror = () => { books = window.BOOKS || []; resolve({ state: 'ready', name: 'Demo', isAdmin: true }); };
           document.head.appendChild(s);
         });
       },
       signIn() {}, signOut() { return Promise.resolve(); },
-      loadShelf() {
-        return Promise.resolve(state().filter((s) => !s.off).map((s) => toBook(books.find((b) => b.id === s.id), { hidden: !!s.hidden })));
+      async loadShelf() {
+        return state().filter((s) => !s.off).map((s) => toBook(all().find((b) => b.id === s.id), { hidden: !!s.hidden }));
       },
-      loadLibrary() {
+      async loadLibrary() {
         const st = state();
-        return Promise.resolve(books.map((b) => toBook(b, { onShelf: !st.find((s) => s.id === b.id).off })));
+        return all().filter((b) => b.inLibrary !== false).map((b) => toBook(b, { onShelf: !st.find((s) => s.id === b.id).off }));
       },
-      saveOrder(ids) {
+      async saveOrder(ids) {
         const st = state();
-        const on = ids.map((id) => st.find((s) => s.id === id));
-        write(on.concat(st.filter((s) => !ids.includes(s.id))));
-        return Promise.resolve();
+        write(ids.map((id) => st.find((s) => s.id === id)).concat(st.filter((s) => !ids.includes(s.id))));
       },
-      setHidden(id, hidden) { const st = state(); st.find((s) => s.id === id).hidden = hidden; write(st); return Promise.resolve(); },
-      addToShelf(id) {
+      async setHidden(id, hidden) { const st = state(); st.find((s) => s.id === id).hidden = hidden; write(st); },
+      async addToShelf(id) {
         const st = state(); const i = st.findIndex((s) => s.id === id);
         const [row] = st.splice(i, 1); row.off = false; row.hidden = false; st.push(row); write(st);
-        return Promise.resolve();
-      }
+      },
+      async markSeen() {},
+      async members() { return fakeMembers; },
+      async myBooks() { return added.map((b) => toBook(b)); },
+      async createBook(meta) {
+        const b = { id: newId(), title: meta.title, ratio: meta.ratio, pages: new Array(meta.pageCount).fill(''), pageUrls: [], mine: true, inLibrary: false, recipients: [], pending: true };
+        b.folder = b.id; added.push(b); return { id: b.id, folder: b.id };
+      },
+      async uploadFile(folder, name, blob) {
+        const b = added.find((x) => x.folder === folder); const url = URL.createObjectURL(blob);
+        if (name.startsWith('cover')) b.coverUrl = url; else b.pageUrls[parseInt(name.slice(1), 10) - 1] = url;
+      },
+      async finishBook(id, opts) { const b = added.find((x) => x.id === id); b.pending = false; b.inLibrary = opts.inLibrary; b.recipients = opts.recipients; },
+      async updateBook(id, opts) { const b = added.find((x) => x.id === id); b.title = opts.title; b.inLibrary = opts.inLibrary; b.recipients = opts.recipients; },
+      async deleteBook(book) { const i = added.findIndex((x) => x.id === book.id); if (i >= 0) added.splice(i, 1); },
+      async invites() { return invites; },
+      async addInvite(email) { invites.push({ email, isAdmin: false, joined: false, name: '' }); },
+      async removeInvite(email) { invites = invites.filter((i) => i.email !== email); }
     };
   }
 
@@ -61,10 +84,16 @@
   function liveData(cfg) {
     const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey);
     const files = sb.storage.from('books');
-    let uid = null;
-    const BOOK_COLS = 'id, title, folder, page_count, ratio, in_library, owner';
+    const BOOK_COLS = 'id, title, folder, page_count, ratio, in_library, owner, ext';
+    const api = { mode: 'live', uid: null };
 
-    const fail = (error, what) => { if (error) { console.error(what, error); throw new Error(what); } };
+    const fail = (error, what) => {
+      if (!error) return;
+      console.error(what, error);
+      // messages written for people in the database rules are passed straight through
+      const friendly = /limit of 100 books|at most 60 pages/.test(error.message || '') ? error.message : what;
+      throw new Error(friendly);
+    };
 
     async function sign(paths) {                 // short-lived private links to pictures
       if (!paths.length) return [];
@@ -73,16 +102,16 @@
       return data.map((d) => d.signedUrl || '');
     }
     async function toBooks(rows, extras) {
-      const covers = await sign(rows.map((r) => r.folder + '/cover.webp'));
+      const covers = await sign(rows.map((r) => r.folder + '/cover.' + r.ext));
       return rows.map((r, i) => Object.assign({
-        id: r.id, title: r.title, ratio: Number(r.ratio) || 0.75, pageCount: r.page_count,
-        coverUrl: covers[i], hidden: false, onShelf: true, mine: r.owner === uid, inLibrary: r.in_library,
-        pageUrls: () => sign(pageNames(r.page_count).map((p) => r.folder + '/' + p))
+        id: r.id, title: r.title, ratio: Number(r.ratio) || 0.75, pageCount: r.page_count, folder: r.folder, ext: r.ext,
+        coverUrl: covers[i], hidden: false, onShelf: true, mine: r.owner === api.uid, inLibrary: r.in_library,
+        isNew: false, recipients: [],
+        pageUrls: () => sign(pageNames(r.page_count, r.ext).map((p) => r.folder + '/' + p))
       }, extras ? extras[i] : null));
     }
 
-    return {
-      mode: 'live',
+    Object.assign(api, {
       async init() {
         // If Google sent the person back with an error, the sign-up was refused (not on the invite list).
         const q = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/, ''));
@@ -90,18 +119,17 @@
         if (refused) history.replaceState(null, '', location.pathname);
 
         const { data: { session } } = await sb.auth.getSession();
-        if (!session) {
-          return { state: refused ? 'notInvited' : 'signedOut', detail: refused || '' };
-        }
-        uid = session.user.id;
-        const { data: me, error } = await sb.from('profiles').select('display_name').eq('id', uid).maybeSingle();
+        if (!session) return { state: refused ? 'notInvited' : 'signedOut', detail: refused || '' };
+        api.uid = session.user.id;
+        const { data: me, error } = await sb.from('profiles').select('display_name').eq('id', api.uid).maybeSingle();
         if (error || !me) {                      // signed in with Google, but not a member
           await sb.auth.signOut();
-          uid = null;
+          api.uid = null;
           return { state: 'notInvited', detail: error ? error.message : '' };
         }
         const { data: admin } = await sb.rpc('is_admin');
-        return { state: 'ready', name: me.display_name, isAdmin: !!admin };
+        api.isAdmin = !!admin;
+        return { state: 'ready', name: me.display_name, isAdmin: api.isAdmin };
       },
       signIn() {
         return sb.auth.signInWithOAuth({
@@ -109,20 +137,24 @@
           options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } }
         });
       },
-      async signOut() { await sb.auth.signOut(); uid = null; },
+      async signOut() { await sb.auth.signOut(); api.uid = null; },
 
+      /* shelf and library */
       async loadShelf() {
-        const { data, error } = await sb.from('shelf_items')
-          .select('position, hidden, added_at, book:books(' + BOOK_COLS + ')')
-          .eq('user_id', uid).order('position').order('added_at');
-        fail(error, 'Could not load your shelf.');
-        const rows = data.filter((d) => d.book);
-        return toBooks(rows.map((d) => d.book), rows.map((d) => ({ hidden: d.hidden })));
+        const [shelf, sent] = await Promise.all([
+          sb.from('shelf_items').select('position, hidden, added_at, book:books(' + BOOK_COLS + ')')
+            .eq('user_id', api.uid).order('position').order('added_at'),
+          sb.from('book_recipients').select('book_id').eq('user_id', api.uid).eq('seen', false)
+        ]);
+        fail(shelf.error, 'Could not load your shelf.');
+        const fresh = new Set((sent.data || []).map((s) => s.book_id));
+        const rows = shelf.data.filter((d) => d.book);
+        return toBooks(rows.map((d) => d.book), rows.map((d) => ({ hidden: d.hidden, isNew: fresh.has(d.book.id) })));
       },
       async loadLibrary() {
         const [lib, mine] = await Promise.all([
           sb.from('books').select(BOOK_COLS).eq('in_library', true).order('created_at'),
-          sb.from('shelf_items').select('book_id').eq('user_id', uid)
+          sb.from('shelf_items').select('book_id').eq('user_id', api.uid)
         ]);
         fail(lib.error, 'Could not load the library.'); fail(mine.error, 'Could not load your shelf.');
         const have = new Set(mine.data.map((m) => m.book_id));
@@ -130,20 +162,108 @@
       },
       async saveOrder(ids) {
         const results = await Promise.all(ids.map((id, i) =>
-          sb.from('shelf_items').update({ position: i + 1 }).eq('user_id', uid).eq('book_id', id)));
+          sb.from('shelf_items').update({ position: i + 1 }).eq('user_id', api.uid).eq('book_id', id)));
         fail(results.map((r) => r.error).find(Boolean), 'Could not save the new order.');
       },
       async setHidden(id, hidden) {
-        const { error } = await sb.from('shelf_items').update({ hidden: hidden }).eq('user_id', uid).eq('book_id', id);
+        const { error } = await sb.from('shelf_items').update({ hidden: hidden }).eq('user_id', api.uid).eq('book_id', id);
         fail(error, 'Could not save that change.');
       },
       async addToShelf(id) {
-        const { data } = await sb.from('shelf_items').select('position').eq('user_id', uid).order('position', { ascending: false }).limit(1);
+        const { data } = await sb.from('shelf_items').select('position').eq('user_id', api.uid).order('position', { ascending: false }).limit(1);
         const next = data && data.length ? data[0].position + 1 : 1;
-        const { error } = await sb.from('shelf_items').insert({ user_id: uid, book_id: id, position: next });
+        const { error } = await sb.from('shelf_items').upsert({ user_id: api.uid, book_id: id, position: next }, { onConflict: 'user_id,book_id', ignoreDuplicates: true });
         fail(error, 'Could not add that book.');
+      },
+      async markSeen(id) {
+        await sb.from('book_recipients').update({ seen: true }).eq('user_id', api.uid).eq('book_id', id);
+      },
+
+      /* people */
+      async members() {
+        const { data, error } = await sb.from('profiles').select('id, display_name').order('display_name');
+        fail(error, 'Could not load the list of members.');
+        return data.filter((p) => p.id !== api.uid).map((p) => ({ id: p.id, name: p.display_name }));
+      },
+
+      /* adding and managing books */
+      async myBooks() {
+        let q = sb.from('books').select(BOOK_COLS).order('created_at', { ascending: false });
+        q = api.isAdmin ? q.or('owner.eq.' + api.uid + ',in_library.eq.true') : q.eq('owner', api.uid);
+        const [mine, sent] = await Promise.all([q, sb.from('book_recipients').select('book_id, user_id')]);
+        fail(mine.error, 'Could not load your books.');
+        const to = {};
+        (sent.data || []).forEach((r) => { (to[r.book_id] = to[r.book_id] || []).push(r.user_id); });
+        return toBooks(mine.data, mine.data.map((b) => ({ recipients: b.owner === api.uid ? (to[b.id] || []) : [] })));
+      },
+      async createBook(meta) {
+        const folder = newId();
+        const { data, error } = await sb.from('books')
+          .insert({ owner: api.uid, title: meta.title, folder: folder, page_count: meta.pageCount, ratio: meta.ratio, ext: meta.ext, in_library: false })
+          .select('id').single();
+        fail(error, 'Could not create the book.');
+        return { id: data.id, folder: folder };
+      },
+      async uploadFile(folder, name, blob) {
+        let lastError = null;
+        for (let attempt = 0; attempt < 3; attempt++) {          // a dropped connection gets two more tries
+          const { error } = await files.upload(folder + '/' + name, blob, { contentType: blob.type, cacheControl: '31536000', upsert: false });
+          if (!error || /already exists/i.test(error.message || '')) return;
+          lastError = error;
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        }
+        fail(lastError, 'A page could not be uploaded. Check your connection and try again.');
+      },
+      async finishBook(id, opts) {
+        if (opts.inLibrary) {
+          const { error } = await sb.from('books').update({ in_library: true }).eq('id', id);
+          fail(error, 'The book was saved, but could not be added to the library.');
+        }
+        await api.addToShelf(id);
+        await api.setRecipients(id, opts.recipients || [], []);
+      },
+      async setRecipients(id, wanted, current) {
+        const add = wanted.filter((u) => !current.includes(u));
+        const drop = current.filter((u) => !wanted.includes(u));
+        if (add.length) {
+          const { error } = await sb.from('book_recipients').insert(add.map((u) => ({ book_id: id, user_id: u, sent_by: api.uid })));
+          fail(error, 'The book was saved, but could not be sent.');
+        }
+        if (drop.length) {
+          const { error } = await sb.from('book_recipients').delete().eq('book_id', id).in('user_id', drop);
+          fail(error, 'Could not un-send the book.');
+        }
+      },
+      async updateBook(id, opts, before) {
+        const { error } = await sb.from('books').update({ title: opts.title, in_library: opts.inLibrary }).eq('id', id);
+        fail(error, 'Could not save the changes.');
+        if (before && before.mine) await api.setRecipients(id, opts.recipients || [], before.recipients || []);
+      },
+      async deleteBook(book) {
+        const paths = pageNames(book.pageCount, book.ext).concat(['cover.' + book.ext]).map((p) => book.folder + '/' + p);
+        const removed = await files.remove(paths);
+        fail(removed.error, 'Could not delete the pictures.');
+        const { error } = await sb.from('books').delete().eq('id', book.id);
+        fail(error, 'Could not delete the book.');
+      },
+
+      /* invitations (admin) */
+      async invites() {
+        const { data, error } = await sb.rpc('invite_list');
+        fail(error, 'Could not load the invite list.');
+        return data.map((d) => ({ email: d.email, isAdmin: d.is_admin, joined: d.joined, name: d.display_name || '' }));
+      },
+      async addInvite(email) {
+        const { error } = await sb.from('allowed_emails').insert({ email: email });
+        if (error && error.code === '23505') throw new Error('That address is already invited.');
+        fail(error, 'Could not add that address.');
+      },
+      async removeInvite(email) {
+        const { error } = await sb.from('allowed_emails').delete().eq('email', email);
+        fail(error, 'Could not remove that address.');
       }
-    };
+    });
+    return api;
   }
 
   const demo = location.protocol === 'file:' || new URLSearchParams(location.search).has('demo');

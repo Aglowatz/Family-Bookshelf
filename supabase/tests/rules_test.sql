@@ -116,3 +116,67 @@ select pg_temp.expect('removed member sees no pictures', pg_temp.try(:B, 'authen
 select pg_temp.expect('removed member sees no names', pg_temp.try(:B, 'authenticated', 'select id, display_name from public.profiles') = 0);
 select pg_temp.expect('removed member cannot add a book',
   pg_temp.try(:B, 'authenticated', $$insert into public.books (owner, title, folder, page_count) values ('00000000-0000-0000-0000-00000000000b', 't', 'ghost', 3)$$) = -1);
+
+-- ═════════ phase 3: sending books, limits, invite screen ═════════
+-- fresh people: Dana (uploader), Eli (recipient), Fay (bystander); Alex is still the admin
+insert into public.allowed_emails (email) values ('dana@example.com'), ('eli@example.com'), ('fay@example.com');
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-00000000000d', 'dana@example.com'),
+  ('00000000-0000-0000-0000-00000000000e', 'eli@example.com'),
+  ('00000000-0000-0000-0000-00000000000f', 'fay@example.com');
+\set D '''00000000-0000-0000-0000-00000000000d'''
+\set E '''00000000-0000-0000-0000-00000000000e'''
+\set F '''00000000-0000-0000-0000-00000000000f'''
+select pg_temp.expect('member can add her own private book',
+  pg_temp.try(:D, 'authenticated', $$insert into public.books (id, owner, title, folder, page_count, ext) values ('20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000d', 'Dana book', 'dana-book', 12, 'jpg')$$) = 1);
+insert into storage.objects (bucket_id, name) values ('books', 'dana-book/p01.jpg');
+select pg_temp.expect('before sending: Eli cannot see the book', pg_temp.try(:E, 'authenticated', $$select * from public.books where folder = 'dana-book'$$) = 0);
+select pg_temp.expect('before sending: Eli cannot see its pictures', pg_temp.try(:E, 'authenticated', $$select * from storage.objects where name like 'dana-book/%'$$) = 0);
+select pg_temp.expect('a bystander cannot send someone else''s book',
+  pg_temp.try(:F, 'authenticated', $$insert into public.book_recipients (book_id, user_id, sent_by) values ('20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+select pg_temp.expect('a bystander cannot send someone else''s book to a friend either',
+  pg_temp.try(:F, 'authenticated', $$insert into public.book_recipients (book_id, user_id, sent_by) values ('20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+select pg_temp.expect('the owner cannot send in someone else''s name',
+  pg_temp.try(:D, 'authenticated', $$insert into public.book_recipients (book_id, user_id, sent_by) values ('20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+select pg_temp.expect('the owner can send her book to Eli',
+  pg_temp.try(:D, 'authenticated', $$insert into public.book_recipients (book_id, user_id, sent_by) values ('20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-00000000000d')$$) = 1);
+select pg_temp.expect('after sending: Eli can see the book', pg_temp.try(:E, 'authenticated', $$select * from public.books where folder = 'dana-book'$$) = 1);
+select pg_temp.expect('after sending: Eli can see its pictures', pg_temp.try(:E, 'authenticated', $$select * from storage.objects where name like 'dana-book/%'$$) = 1);
+select pg_temp.expect('after sending: the book is on Eli''s shelf, at the front',
+  (select count(*) = 1 from public.shelf_items where user_id = :E::uuid and book_id = '20000000-0000-0000-0000-000000000001'
+     and position <= (select min(position) from public.shelf_items where user_id = :E::uuid)));
+select pg_temp.expect('after sending: the bystander still cannot see the book', pg_temp.try(:F, 'authenticated', $$select * from public.books where folder = 'dana-book'$$) = 0);
+select pg_temp.expect('the bystander cannot see who a book was sent to', pg_temp.try(:F, 'authenticated', 'select * from public.book_recipients') = 0);
+select pg_temp.expect('the recipient cannot pass the book on',
+  pg_temp.try(:E, 'authenticated', $$insert into public.book_recipients (book_id, user_id, sent_by) values ('20000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-00000000000e')$$) = -1);
+select pg_temp.expect('the recipient cannot delete or rename the book',
+  pg_temp.try(:E, 'authenticated', $$delete from public.books where folder = 'dana-book'$$) = 0
+  and pg_temp.try(:E, 'authenticated', $$update public.books set title = 'x' where folder = 'dana-book'$$) = 0);
+select pg_temp.expect('the recipient cannot delete its pictures', pg_temp.try(:E, 'authenticated', $$delete from storage.objects where name like 'dana-book/%'$$) = 0);
+select pg_temp.expect('the recipient can mark it as seen', pg_temp.try(:E, 'authenticated', 'update public.book_recipients set seen = true') = 1);
+select pg_temp.expect('the recipient cannot re-point the send record', pg_temp.try(:E, 'authenticated', $$update public.book_recipients set user_id = '00000000-0000-0000-0000-00000000000f'$$) = -1);
+select pg_temp.expect('the admin cannot see a private book that was not sent to him', pg_temp.try(:A, 'authenticated', $$select * from public.books where folder = 'dana-book'$$) = 0);
+select pg_temp.expect('the owner can un-send', pg_temp.try(:D, 'authenticated', 'delete from public.book_recipients') = 1);
+select pg_temp.expect('after un-sending: Eli cannot see the book or its pictures',
+  pg_temp.try(:E, 'authenticated', $$select * from public.books where folder = 'dana-book'$$) = 0
+  and pg_temp.try(:E, 'authenticated', $$select * from storage.objects where name like 'dana-book/%'$$) = 0);
+select pg_temp.expect('after un-sending: it is off Eli''s shelf',
+  (select count(*) = 0 from public.shelf_items where user_id = :E::uuid and book_id = '20000000-0000-0000-0000-000000000001'));
+select pg_temp.expect('the owner can put her book in the library', pg_temp.try(:D, 'authenticated', $$update public.books set in_library = true where folder = 'dana-book'$$) = 1);
+select pg_temp.expect('the admin can delete a library book he did not upload', pg_temp.try(:A, 'authenticated', $$delete from public.books where folder = 'dana-book'$$) = 1);
+
+-- limits
+select pg_temp.expect('a book with more than 60 pages is refused',
+  pg_temp.try(:D, 'authenticated', $$insert into public.books (owner, title, folder, page_count) values ('00000000-0000-0000-0000-00000000000d', 'big', 'too-big', 61)$$) = -1);
+insert into public.books (owner, title, folder, page_count)
+  select :D::uuid, 'b' || g, 'bulk-' || g, 5 from generate_series(1, 99) g;
+select pg_temp.expect('the 100th book is allowed',
+  pg_temp.try(:D, 'authenticated', $$insert into public.books (owner, title, folder, page_count) values ('00000000-0000-0000-0000-00000000000d', 'b100', 'bulk-100', 5)$$) = 1);
+select pg_temp.expect('the 101st book is refused',
+  pg_temp.try(:D, 'authenticated', $$insert into public.books (owner, title, folder, page_count) values ('00000000-0000-0000-0000-00000000000d', 'b101', 'bulk-101', 5)$$) = -1);
+
+-- invite screen
+select pg_temp.expect('a member cannot read the invite screen data', pg_temp.try(:D, 'authenticated', 'select * from public.invite_list()') = -1);
+select pg_temp.expect('not signed in: cannot read the invite screen data', pg_temp.try(null, 'anon', 'select * from public.invite_list()') = -1);
+select pg_temp.expect('the admin can read the invite screen data', pg_temp.try(:A, 'authenticated', 'select * from public.invite_list()') >= 5);
+select pg_temp.expect('not signed in: cannot read send records', pg_temp.try(null, 'anon', 'select * from public.book_recipients') = -1);

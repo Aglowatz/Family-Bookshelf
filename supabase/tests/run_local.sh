@@ -13,4 +13,7 @@ P="psql -X -q -h $DIR -p $PORT -U postgres -v ON_ERROR_STOP=1"
 $P -f "$HERE/emulate_supabase.sql" >/dev/null
 $P -f "$HERE/../001_setup.sql" >/dev/null
 $P -f "$HERE/../001_setup.sql" >/dev/null      # twice: proves it is safe to re-run
+$P -f "$HERE/../003_keep_awake.sql" >/dev/null
+$P -f "$HERE/../004_phase3.sql" >/dev/null
+$P -f "$HERE/../004_phase3.sql" >/dev/null
 $P -f "$HERE/rules_test.sql"

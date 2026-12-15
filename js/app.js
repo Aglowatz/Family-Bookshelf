@@ -37,7 +37,7 @@
     $('shelf-empty').hidden = !ready || shown.length > 0;
     shown.forEach((book, i) => {
       const b = document.createElement('div');
-      b.className = 'book' + (book.hidden ? ' is-hidden' : '');
+      b.className = 'book' + (book.hidden ? ' is-hidden' : '') + (book.isNew ? ' is-new' : '');
       b.dataset.id = book.id;
       b.tabIndex = 0;
       b.setAttribute('role', 'button');
@@ -57,7 +57,11 @@
         b.appendChild(eye);
         b.addEventListener('pointerdown', (e) => startDrag(e, b));
       } else {
-        const open = () => { if (opening) return; Sound.openBook(); openBook(book, true, img); };
+        const open = () => {
+          if (opening) return;
+          if (book.isNew) { book.isNew = false; b.classList.remove('is-new'); Data.markSeen(book.id); }
+          Sound.openBook(); openBook(book, true, img);
+        };
         b.addEventListener('click', open);
         b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
       }
@@ -476,6 +480,10 @@
   document.addEventListener('click', (e) => { if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true; });
   $('menu-arrange').addEventListener('click', () => { menu.hidden = true; setArranging(true); });
   $('menu-library').addEventListener('click', () => { menu.hidden = true; openLibrary(); });
+  $('manage-close').innerHTML = ICONS.x;
+  $('menu-add').addEventListener('click', () => { menu.hidden = true; window.Manage.addBook(); });
+  $('menu-mine').addEventListener('click', () => { menu.hidden = true; window.Manage.myBooks(); });
+  $('menu-invite').addEventListener('click', () => { menu.hidden = true; window.Manage.invitePeople(); });
   $('menu-signout').addEventListener('click', async () => { menu.hidden = true; await Data.signOut(); location.reload(); });
   $('arrange-done').addEventListener('click', () => { Sound.tap(); setArranging(false); });
   $('library-close').addEventListener('click', () => { $('library').hidden = true; });
@@ -497,13 +505,20 @@
     $('menu-name').textContent = who.name;
     if (Data.mode === 'demo') $('menu-signout').hidden = true;
     $('btn-menu').hidden = false;
+    $('menu-invite').hidden = !who.isAdmin;
     try { BOOKS = await Data.loadShelf(); } catch (e) { toast(e.message); }
     ready = true;
     renderShelf();
+    const fresh = BOOKS.filter((b) => b.isNew && !b.hidden).length;
+    if (fresh) toast(fresh === 1 ? 'You have a new book!' : 'You have ' + fresh + ' new books!');
     const wanted = decodeURIComponent(location.hash.slice(1));
     const direct = BOOKS.find((b) => b.id === wanted);
     if (direct) openBook(direct, false);
   }
+  window.App = {
+    toast: toast,
+    reloadShelf: async function () { BOOKS = await Data.loadShelf(); renderShelf(); }
+  };
   renderShelf();             // an empty bookcase behind the sign-in card
   start();
 })();

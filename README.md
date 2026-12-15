@@ -4,9 +4,9 @@ A private bookshelf of homemade storybooks for family and friends. Tap a book, f
 
 ## Status
 
-Phase 2: Google sign-in for invited people, a personal shelf for each (drag to reorder, hide or
-show books), and a shared library. Book pictures live in private Supabase storage, never in this
-repository.
+Phase 3 (part one): members add books by choosing a PDF (converted to pictures in their own
+browser), keep them private or put them in the shared library, and send them to chosen members,
+who see them marked NEW. The admin has an invite screen. Share links come next.
 
 ## How it runs
 
@@ -18,6 +18,7 @@ repository.
 
 - `index.html`, `css/style.css`, `js/app.js` — the shelf and the reader
 - `js/data.js` — people, books and shelves (live and demo versions)
+- `js/manage.js`, `js/pdfconvert.js` — adding, editing and deleting books; PDF conversion; invites
 - `js/deco.js` — the sky, animals and rainbow around the shelf
 - `supabase/` — database setup, permission rules and their tests
 - `js/sound.js` — sound effects, generated in the browser (no audio files)
