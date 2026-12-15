@@ -312,7 +312,7 @@
         const rand = Array.from({ length: 6 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
         const name = 'a' + pad(page + 1) + '-' + rand + '.' + ext;
         const up = await files.upload(book.folder + '/' + name, blob, { contentType: ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : 'audio/webm', cacheControl: '31536000', upsert: false });
-        fail(up.error, 'The recording could not be saved. Check your connection and try again.');
+        if (up.error) { console.error(up.error); throw new Error('The recording could not be saved (' + (up.error.message || 'upload refused') + ').'); }
         const { data: row, error: readErr } = await sb.from('narrations').select('pages').eq('book_id', book.id).maybeSingle();
         fail(readErr, 'The recording could not be saved.');
         const pages = Object.assign({}, row ? row.pages : {});
@@ -321,7 +321,7 @@
         const write = row
           ? await sb.from('narrations').update({ pages: pages, recorded_by: api.uid, updated_at: new Date().toISOString() }).eq('book_id', book.id)
           : await sb.from('narrations').insert({ book_id: book.id, recorded_by: api.uid, pages: pages });
-        if (write.error) { await files.remove([book.folder + '/' + name]); fail(write.error, 'The recording could not be saved.'); }
+        if (write.error) { await files.remove([book.folder + '/' + name]); console.error(write.error); throw new Error('The recording could not be saved (' + (write.error.message || 'database refused') + ').'); }
         if (old) await files.remove([book.folder + '/' + old]);      // the take this one replaces
       },
       async deleteNarration(book) {

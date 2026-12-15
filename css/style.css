@@ -505,3 +505,5 @@ body.shared #btn-menu, body.shared .shelf-empty { display: none !important; }
 .rec-meter { width: 110px; height: 10px; border-radius: 999px; background: rgba(255, 240, 210, .18); overflow: hidden; flex: none; }
 .rec-level { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #4cd97b, #ffe14d, #ff5a5f); transition: width .08s linear; }
 .rec-status { min-height: 2.800em; }
+
+.rec-info { font-size: 12px; opacity: .6; text-align: center; min-height: 1.300em; font-variant-numeric: tabular-nums; }

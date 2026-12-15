@@ -11,13 +11,17 @@
   const MIC_KEY = 'fb.mic';
   const savedMic = () => { try { return localStorage.getItem(MIC_KEY) || ''; } catch (e) { return ''; } };
   const saveMic = (id) => { try { localStorage.setItem(MIC_KEY, id); } catch (e) { /* not remembered */ } };
+  // The microphone is used raw. The browser's echo-cancelling and noise-removal are meant for calls;
+  // on some computers they turn a speaking voice down to almost nothing.
   const micRequest = (id, exact) => ({
-    audio: Object.assign({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {})
+    audio: Object.assign({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {})
   });
 
   /* The microphone is captured as raw sound straight from the browser's audio engine (the same
      signal the level bar shows), then saved as MP3, which plays on every phone, tablet and computer. */
   const canRecord = () => !!((window.AudioContext || window.webkitAudioContext) && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+
+  const db = (v) => (v > 0 ? Math.round(20 * Math.log10(v)) + ' dB' : 'silent');
 
   let encoderReady = null;
   function loadEncoder() {
@@ -74,6 +78,7 @@
         await ctx.audioWorklet.addModule('js/rec-worklet.js');
         const node = new AudioWorkletNode(ctx, 'fb-tap', { numberOfInputs: 1, numberOfOutputs: 0 });
         node.port.onmessage = (e) => onSamples(e.data);
+        node.fbMethod = 'worklet';
         return node;
       } catch (e) { console.warn('audio worklet unavailable, using the older method', e); }
     }
@@ -81,6 +86,7 @@
     const mute = ctx.createGain(); mute.gain.value = 0;
     node.onaudioprocess = (e) => onSamples(new Float32Array(e.inputBuffer.getChannelData(0)));
     node.connect(mute); mute.connect(ctx.destination);
+    node.fbMethod = 'processor';
     return node;
   }
 
@@ -124,6 +130,7 @@
       }
       if (s !== session) return;                             // closed while setting up
       source.connect(session.tap);
+      session.method = session.tap.fbMethod; session.note = ''; session.now = 0;
       if (ctx.state === 'suspended') ctx.resume();
       build(root);
     });
@@ -144,18 +151,23 @@
     s.mic = el('select', 'text-input'); s.micRow.appendChild(s.mic);
     s.meter = el('div', 'rec-meter on'); s.level = el('div', 'rec-level'); s.meter.appendChild(s.level);
     s.micRow.appendChild(s.meter);
+    s.info = el('div', 'rec-info');
     s.mic.addEventListener('change', () => switchMic(s.mic.value));
     listMics();
     if (navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listMics);
     // the bar shows what the chosen microphone hears, all the time, so the right one is easy to find
-    const wave = new Uint8Array(s.analyser.fftSize);
+    const useFloat = !!s.analyser.getFloatTimeDomainData;
+    const wave = useFloat ? new Float32Array(s.analyser.fftSize) : new Uint8Array(s.analyser.fftSize);
     s.levelTimer = setInterval(() => {
       if (!s) return;
-      s.analyser.getByteTimeDomainData(wave);
-      let peak = 0; for (let i = 0; i < wave.length; i++) peak = Math.max(peak, Math.abs(wave[i] - 128) / 128);
+      let peak = 0;
+      if (useFloat) { s.analyser.getFloatTimeDomainData(wave); for (let i = 0; i < wave.length; i++) peak = Math.max(peak, Math.abs(wave[i])); }
+      else { s.analyser.getByteTimeDomainData(wave); for (let i = 0; i < wave.length; i++) peak = Math.max(peak, Math.abs(wave[i] - 128) / 128); }
+      s.now = peak;
       s.heard = Math.max(s.heard, peak);
       // shown on a loudness (decibel) scale, so a quiet microphone still moves the bar clearly
       s.level.style.width = Math.max(0, Math.min(100, Math.round((20 * Math.log10(peak + 1e-6) + 60) / 60 * 100))) + '%';
+      if (!s.busy && !s.note) s.info.textContent = 'Level now ' + db(peak) + ' · loudest so far ' + db(s.heard) + ' · ' + (s.ctx.sampleRate / 1000) + ' kHz · ' + s.method;
     }, 80);
     const controls = el('div', 'rec-controls');
     s.prev = el('button', 'pill ghost', 'Back');
@@ -164,7 +176,7 @@
     s.next = el('button', 'pill', 'Next page');
     controls.append(s.prev, s.play, s.recBtn, s.next);
     s.dots = el('div', 'rec-dots');
-    root.append(top, stage, s.label, s.micRow, s.status, controls, s.dots);
+    root.append(top, stage, s.label, s.micRow, s.status, controls, s.dots, s.info);
 
     s.prev.addEventListener('click', () => go(-1));
     s.next.addEventListener('click', () => go(1));
@@ -175,6 +187,7 @@
       s.player.src = s.audio[s.page];
       s.player.onended = () => { s.play.textContent = 'Listen'; };
       s.player.onerror = () => { s.play.textContent = 'Listen'; s.status.textContent = 'This recording could not be played on this device. Try recording the page again.'; };
+      s.player.volume = 1; s.player.muted = false;
       s.player.play().then(() => { s.play.textContent = 'Stop'; }).catch(() => { s.player.onerror(); });
     });
     show();
@@ -238,7 +251,7 @@
   function start() {
     s.player.pause(); s.play.textContent = 'Listen';
     if (s.ctx.state === 'suspended') s.ctx.resume();
-    s.chunks = []; s.heard = 0; s.started = Date.now();
+    s.chunks = []; s.heard = 0; s.started = Date.now(); s.note = '';
     s.rec = true;
     s.timer = setInterval(() => {
       const secs = Math.floor((Date.now() - s.started) / 1000);
@@ -263,20 +276,26 @@
     s.rec = false;
     const chunks = s.chunks; s.chunks = [];
     if (length < 600 || !chunks.length) { show(); s.status.textContent = chunks.length ? 'That was too short. Hold on a little longer.' : 'No sound was captured. Close this screen and try again.'; return; }
+    let samples = 0; chunks.forEach((c) => { samples += c.length; });
+    const took = 'Last take: ' + (samples / s.ctx.sampleRate).toFixed(1) + ' s captured in ' + chunks.length + ' pieces';
     s.busy = true; show(); s.status.textContent = 'Saving…';
     try {
       const mp3 = await encode(chunks, s.ctx.sampleRate);
+      s.note = took + ', loudest ' + db(mp3.peak) + (mp3.blob ? ', MP3 ' + Math.round(mp3.blob.size / 1024) + ' KB' : '');
+      s.info.textContent = s.note;
       if (mp3.silent) {
         s.busy = false; show();
         s.status.textContent = 'We could not hear anything in that recording. Choose a different microphone in the list (the bar moves when one can hear you), then try again.';
         return;
       }
+      s.audio[page] = URL.createObjectURL(mp3.blob);       // can be listened to even if saving fails
       await Data.saveClip(s.book, page, mp3.blob, 'mp3');
-      s.audio[page] = URL.createObjectURL(mp3.blob);
+      s.note += ', saved'; s.info.textContent = s.note;
       s.busy = false; show(); s.status.textContent = 'Saved. Listen back, record again, or go to the next page.';
       if (window.Sound) Sound.tap();
     } catch (e) {
       console.error(e);
+      s.note = (s.note || took) + ', NOT saved: ' + (e && e.message ? e.message : e); s.info.textContent = s.note;
       s.busy = false; show(); s.status.textContent = e && /could not be saved|connection/.test(e.message) ? e.message : 'That recording could not be saved. Please try again.';
     }
   }
