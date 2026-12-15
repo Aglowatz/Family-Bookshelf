@@ -28,22 +28,22 @@
       <button id="menu-signout">Sign out</button>
     </div>
     <h1>Family Bookshelf</h1>
+    <button class="icon-btn" id="shelf-music" aria-label="Music on or off"></button>
     <button class="icon-btn" id="shelf-sound" aria-label="Sound on or off"></button>
   </header>
   <div class="case-wrap" id="case-wrap">
     <div class="bookcase" id="bookcase">
       <div class="shelf" id="shelf"></div>
     </div>
+    <!-- shown while arranging the shelf -->
+    <div class="arrange-bar" id="arrange-bar" hidden>
+      <button class="pill big" id="arrange-done">Done arranging</button>
+      <span>Drag books to move them. Tap the eye to hide or show a book.</span>
+    </div>
     <p class="shelf-empty" id="shelf-empty" hidden>Your shelf is empty. Open the menu and browse the library to add books.</p>
   </div>
   <div class="ground" id="ground" aria-hidden="true"></div>
 </main>
-
-<!-- shown while arranging the shelf -->
-<div class="arrange-bar" id="arrange-bar" hidden>
-  <span>Drag books to move them. Tap the eye to hide or show a book.</span>
-  <button class="pill" id="arrange-done">Done</button>
-</div>
 
 <!-- the shared library -->
 <section class="sheet" id="library" hidden>

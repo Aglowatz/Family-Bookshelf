@@ -19,6 +19,8 @@
     eye: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></svg>',
     eyeOff: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><path d="M4 4l16 16"/></svg>',
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    music: '<svg viewBox="0 0 24 24"><path d="M9 17.500V5.500l10-2v12"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/></svg>',
+    musicOff: '<svg viewBox="0 0 24 24"><path d="M9 17.500V5.500l10-2v12"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/><path d="M3 3l18 18"/></svg>',
     read: '<svg viewBox="0 0 24 24"><circle cx="8" cy="7.500" r="3.300"/><path d="M2 20.500c.600-4 2.900-6 6-6s5.400 2 6 6"/><path d="M15.500 5.500a4 4 0 0 1 0 5.500M18.300 3a8 8 0 0 1 0 10.500"/></svg>',
     readOn: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>'
   };
@@ -513,6 +515,18 @@
     $('btn-sound').dataset.tip = tip; $('shelf-sound').dataset.tip = tip;
   }
   function toggleSound() { Sound.setMuted(!Sound.isMuted()); syncSound(); }
+  function syncMusicButton() {
+    const on = Sound.music.isOn();
+    $('shelf-music').innerHTML = on ? ICONS.music : ICONS.musicOff;
+    $('shelf-music').classList.toggle('off', !on);
+    $('shelf-music').dataset.tip = on ? 'Turn music off' : 'Turn music on';
+  }
+  /* Music belongs to the shelf: it stops for reading, recording and share links. */
+  function musicCheck() {
+    Sound.music.want(!current && !opening && readerView.hidden && $('recorder').hidden && !sharedMode);
+  }
+  $('shelf-music').addEventListener('click', () => { Sound.music.setOn(!Sound.music.isOn()); syncMusicButton(); musicCheck(); });
+  setInterval(musicCheck, 400);
 
   $('btn-close').innerHTML = ICONS.close;
   $('btn-close').dataset.tip = 'Back to the shelf';
@@ -523,6 +537,7 @@
   $('btn-full').innerHTML = ICONS.full;
   if (!reqFull) $('btn-full').hidden = true;           // iPhones: use "Add to Home Screen" instead
   syncSound();
+  syncMusicButton();
 
   $('btn-close').addEventListener('click', () => closeBook(false));
   $('btn-prev').addEventListener('click', prev);

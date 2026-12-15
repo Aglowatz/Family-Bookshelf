@@ -84,6 +84,86 @@
     }
   };
 
+  /* ───────── Background music for the shelf: a soft music-box tune, made in the browser ─────────
+     Eight bars that loop. Each bar is eight short notes (0 = rest); the bass plays on beats 1 and 3. */
+  const TUNE = [
+    [76, 79, 84, 79, 76, 79, 81, 79], [76, 81, 84, 81, 76, 81, 83, 81],
+    [77, 81, 84, 81, 77, 81, 86, 84], [74, 79, 83, 79, 74, 79, 83, 86],
+    [88, 0, 84, 0, 79, 0, 76, 0],     [81, 0, 84, 0, 88, 0, 84, 0],
+    [77, 81, 84, 81, 79, 83, 86, 83], [84, 0, 79, 0, 76, 0, 72, 0]
+  ];
+  const BASS = [[48, 55], [45, 52], [53, 48], [43, 50], [48, 55], [45, 52], [53, 55], [48, 43]];
+  const STEP = 60 / 96 / 2;                 // one short note, at 96 beats a minute
+  const hz = (midi) => 440 * Math.pow(2, (midi - 69) / 12);
+  let musicOn = true;
+  try { musicOn = localStorage.getItem('fb.music') !== '0'; } catch (e) {}
+  let musicWanted = false;                  // the page says whether music fits right now (shelf: yes, reading: no)
+  let musicGain = null, musicTimer = null, nextStep = 0, nextTime = 0, loops = 0;
+
+  function chime(midi, t, loud) {           // music-box note: a pure tone with a little sparkle, fading quickly
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(loud, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
+    g.connect(musicGain);
+    [[1, 1], [2, 0.28], [4, 0.07]].forEach(([mult, amt]) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = hz(midi) * mult;
+      const og = ctx.createGain(); og.gain.value = amt;
+      o.connect(og).connect(g); o.start(t); o.stop(t + 1);
+    });
+  }
+  function pluck(midi, t) {                 // soft bass
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = hz(midi);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.5, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    o.connect(g).connect(musicGain); o.start(t); o.stop(t + 0.55);
+  }
+  function schedule() {
+    if (!ctx || !musicGain) return;
+    while (nextTime < ctx.currentTime + 0.35) {
+      const bar = Math.floor(nextStep / 8) % 8, i = nextStep % 8;
+      const note = TUNE[bar][i];
+      // every other time round, the busy bars thin out so the loop does not feel mechanical
+      const thin = loops % 2 === 1 && bar < 4 && i % 2 === 1;
+      if (note && !thin) chime(note, nextTime, i % 4 === 0 ? 0.5 : 0.34);
+      if (i === 0) pluck(BASS[bar][0], nextTime);
+      if (i === 4) pluck(BASS[bar][1], nextTime);
+      nextStep++; nextTime += STEP;
+      if (nextStep % 64 === 0) loops++;
+    }
+  }
+  function syncMusic() {
+    const play = musicOn && musicWanted && !!ctx && ctx.state === 'running' && !document.hidden;
+    if (play && !musicTimer) {
+      if (!musicGain) { musicGain = ctx.createGain(); musicGain.connect(ctx.destination); }
+      musicGain.gain.cancelScheduledValues(ctx.currentTime);
+      musicGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      musicGain.gain.exponentialRampToValueAtTime(0.085, ctx.currentTime + 1.2);      // fade in, and stay quiet
+      nextTime = ctx.currentTime + 0.1;
+      nextStep = Math.floor(nextStep / 8) * 8;                                        // resume at the start of a bar
+      musicTimer = setInterval(schedule, 100); schedule();
+    } else if (!play && musicTimer) {
+      clearInterval(musicTimer); musicTimer = null;
+      if (musicGain && ctx) {
+        musicGain.gain.cancelScheduledValues(ctx.currentTime);
+        musicGain.gain.setValueAtTime(Math.max(0.0001, musicGain.gain.value), ctx.currentTime);
+        musicGain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.5);   // fade out
+      }
+    }
+  }
+  window.Sound.music = {
+    isOn: function () { return musicOn; },
+    setOn: function (on) { musicOn = !!on; try { localStorage.setItem('fb.music', musicOn ? '1' : '0'); } catch (e) {} ensure(); syncMusic(); },
+    want: function (yes) { musicWanted = !!yes; syncMusic(); },
+    playing: function () { return !!musicTimer; }
+  };
+  document.addEventListener('visibilitychange', syncMusic);
+  const firstTouch = () => { ensure(); setTimeout(syncMusic, 60); };
+  window.addEventListener('pointerdown', firstTouch, { passive: true });
+  window.addEventListener('keydown', firstTouch);
+
   window.addEventListener('pointerdown', ensure, { once: true, passive: true });
   window.addEventListener('keydown', ensure, { once: true });
 })();
