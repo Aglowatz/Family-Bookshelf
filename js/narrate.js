@@ -15,14 +15,9 @@
     audio: Object.assign({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {})
   });
 
-  /* How the microphone is captured. Whatever the browser records is then converted to MP3,
-     because MP3 is the one sound format that plays on every phone, tablet and computer. */
-  function pickFormat() {
-    if (!window.MediaRecorder) return null;
-    const options = [['audio/webm;codecs=opus', 'webm'], ['audio/webm', 'webm'], ['audio/mp4', 'm4a']];
-    for (const [mime, ext] of options) if (MediaRecorder.isTypeSupported(mime)) return { mime: mime, ext: ext };
-    return null;
-  }
+  /* The microphone is captured as raw sound straight from the browser's audio engine (the same
+     signal the level bar shows), then saved as MP3, which plays on every phone, tablet and computer. */
+  const canRecord = () => !!((window.AudioContext || window.webkitAudioContext) && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
   let encoderReady = null;
   function loadEncoder() {
@@ -38,21 +33,28 @@
     return encoderReady;
   }
 
-  /* Decode what was recorded, check that it actually contains sound, and encode it as MP3. */
-  async function toMp3(blob, ctx) {
+  const MP3_RATES = [48000, 44100, 32000, 24000, 22050, 16000];
+
+  /* Join the captured pieces, check they contain sound, bring a quiet voice up, and encode as MP3. */
+  async function encode(chunks, rate) {
     const lame = await loadEncoder();
-    const buf = await new Promise((resolve, reject) => {
-      blob.arrayBuffer().then((ab) => { const p = ctx.decodeAudioData(ab, resolve, reject); if (p && p.catch) p.catch(reject); }, reject);
-    });
-    const n = buf.length, mono = new Float32Array(n);
-    for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels; }
+    let n = 0; chunks.forEach((c) => { n += c.length; });
+    let mono = new Float32Array(n);
+    let at0 = 0; chunks.forEach((c) => { mono.set(c, at0); at0 += c.length; });
+    // an unusual capture rate (96 kHz, 192 kHz...) is halved until MP3 supports it
+    while (!MP3_RATES.includes(rate) && rate > 48000) {
+      const half = new Float32Array(Math.floor(mono.length / 2));
+      for (let i = 0; i < half.length; i++) half[i] = (mono[2 * i] + mono[2 * i + 1]) / 2;
+      mono = half; rate = rate / 2; n = mono.length;
+    }
+    if (!MP3_RATES.includes(rate)) throw new Error('unsupported sample rate ' + rate);
     let peak = 0;
     for (let i = 0; i < n; i++) { const v = mono[i] < 0 ? -mono[i] : mono[i]; if (v > peak) peak = v; }
-    if (peak < SILENT) return { silent: true };
+    if (peak < SILENT) return { silent: true, peak: peak };
     // Many laptop microphones are very quiet. Bring the loudest moment up to a comfortable level,
-    // by as much as 40 times, so a faint recording still plays back clearly.
-    const gain = Math.min(40, 0.89 / peak);
-    const enc = new lame.Mp3Encoder(1, buf.sampleRate, 64);
+    // by as much as 60 times, so a faint recording still plays back clearly.
+    const gain = Math.min(60, 0.89 / peak);
+    const enc = new lame.Mp3Encoder(1, rate, 64);
     const parts = []; const BLOCK = 1152 * 40;
     for (let at = 0; at < n; at += BLOCK) {
       const end = Math.min(n, at + BLOCK), pcm = new Int16Array(end - at);
@@ -61,7 +63,25 @@
       if ((at / BLOCK) % 8 === 7) await new Promise((r) => setTimeout(r, 0));      // keep the page responsive
     }
     const tail = enc.flush(); if (tail.length) parts.push(new Uint8Array(tail));
-    return { blob: new Blob(parts, { type: 'audio/mpeg' }), seconds: buf.duration };
+    return { blob: new Blob(parts, { type: 'audio/mpeg' }), seconds: n / rate, peak: peak };
+  }
+
+  /* Tap the sound between the microphone and the level bar. Modern browsers use an audio worklet;
+     older ones fall back to a script processor. */
+  async function makeTap(ctx, onSamples) {
+    if (ctx.audioWorklet && window.AudioWorkletNode) {
+      try {
+        await ctx.audioWorklet.addModule('js/rec-worklet.js');
+        const node = new AudioWorkletNode(ctx, 'fb-tap', { numberOfInputs: 1, numberOfOutputs: 0 });
+        node.port.onmessage = (e) => onSamples(e.data);
+        return node;
+      } catch (e) { console.warn('audio worklet unavailable, using the older method', e); }
+    }
+    const node = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    node.onaudioprocess = (e) => onSamples(new Float32Array(e.inputBuffer.getChannelData(0)));
+    node.connect(mute); mute.connect(ctx.destination);
+    return node;
   }
 
   async function open(book, onClose) {
@@ -81,8 +101,7 @@
 
     go.addEventListener('click', async () => {
       go.disabled = true; msg.hidden = true;
-      const fmt = pickFormat();
-      if (!fmt || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (!canRecord()) {
         msg.textContent = 'This browser cannot record sound. Try a current version of Safari, Chrome or Edge.'; msg.hidden = false; return;
       }
       let stream, pages, audio;
@@ -95,8 +114,17 @@
       const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
       const source = ctx.createMediaStreamSource(stream); source.connect(analyser);
       loadEncoder().catch(() => {});                         // start fetching the MP3 encoder now
-      s = { book: book, stream: stream, fmt: fmt, pages: pages, audio: audio, page: 0, rec: null, chunks: [], timer: null, started: 0, busy: false,
-            onClose: onClose, player: new Audio(), ctx: ctx, analyser: analyser, source: source, heard: 0, levelTimer: null };
+      s = { book: book, stream: stream, pages: pages, audio: audio, page: 0, rec: false, chunks: [], timer: null, started: 0, busy: false,
+            onClose: onClose, player: new Audio(), ctx: ctx, analyser: analyser, source: source, heard: 0, levelTimer: null, tap: null };
+      const session = s;
+      try { session.tap = await makeTap(ctx, (samples) => { if (session.rec) session.chunks.push(samples); }); }
+      catch (e) {
+        console.error(e); stream.getTracks().forEach((t) => t.stop()); s = null;
+        msg.textContent = 'Recording could not start in this browser. Try a current version of Safari, Chrome or Edge.'; msg.hidden = false; return;
+      }
+      if (s !== session) return;                             // closed while setting up
+      source.connect(session.tap);
+      if (ctx.state === 'suspended') ctx.resume();
       build(root);
     });
   }
@@ -175,7 +203,7 @@
     s.stream.getTracks().forEach((t) => t.stop());
     try { s.source.disconnect(); } catch (e) { /* already disconnected */ }
     s.stream = stream;
-    s.source = s.ctx.createMediaStreamSource(stream); s.source.connect(s.analyser);
+    s.source = s.ctx.createMediaStreamSource(stream); s.source.connect(s.analyser); s.source.connect(s.tap);
     if (s.ctx.state === 'suspended') s.ctx.resume();
     s.heard = 0;
     saveMic(id);
@@ -209,15 +237,9 @@
 
   function start() {
     s.player.pause(); s.play.textContent = 'Listen';
-    s.chunks = [];
-    let rec;
-    try { rec = new MediaRecorder(s.stream, { mimeType: s.fmt.mime, audioBitsPerSecond: 64000 }); }
-    catch (e) { s.status.textContent = 'Recording could not start on this device.'; return; }
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) s.chunks.push(e.data); };
-    rec.onstop = () => finish();
-    s.rec = rec; s.started = Date.now(); s.heard = 0;
     if (s.ctx.state === 'suspended') s.ctx.resume();
-    rec.start();
+    s.chunks = []; s.heard = 0; s.started = Date.now();
+    s.rec = true;
     s.timer = setInterval(() => {
       const secs = Math.floor((Date.now() - s.started) / 1000);
       s.status.textContent = 'Recording… ' + Math.floor(secs / 60) + ':' + (secs % 60 < 10 ? '0' : '') + (secs % 60) + '   Tap the button again when you finish the page.';
@@ -231,33 +253,31 @@
   function stop() {
     if (!s.rec) return;
     clearInterval(s.timer);
-    try { s.rec.stop(); } catch (e) { finish(); }
+    setTimeout(finish, 120);            // let the last fraction of a second arrive
   }
 
   async function finish() {
+    if (!s || !s.rec) return;
     const length = Date.now() - s.started;
     const page = s.page;
-    s.rec = null;
-    if (length < 600 || !s.chunks.length) { show(); s.status.textContent = 'That was too short. Hold on a little longer.'; return; }
-    const raw = new Blob(s.chunks, { type: s.fmt.mime.split(';')[0] });
+    s.rec = false;
+    const chunks = s.chunks; s.chunks = [];
+    if (length < 600 || !chunks.length) { show(); s.status.textContent = chunks.length ? 'That was too short. Hold on a little longer.' : 'No sound was captured. Close this screen and try again.'; return; }
     s.busy = true; show(); s.status.textContent = 'Saving…';
     try {
-      let blob = raw, ext = s.fmt.ext;
-      try {
-        const mp3 = await toMp3(raw, s.ctx);
-        if (mp3.silent) {
-          s.busy = false; show();
-          s.status.textContent = 'We could not hear anything in that recording. Choose a different microphone in the list (the bar moves when one can hear you), then try again.';
-          return;
-        }
-        blob = mp3.blob; ext = 'mp3';
-      } catch (e) { console.error('MP3 conversion failed; saving the original recording', e); }
-      await Data.saveClip(s.book, page, blob, ext);
-      s.audio[page] = URL.createObjectURL(blob);
+      const mp3 = await encode(chunks, s.ctx.sampleRate);
+      if (mp3.silent) {
+        s.busy = false; show();
+        s.status.textContent = 'We could not hear anything in that recording. Choose a different microphone in the list (the bar moves when one can hear you), then try again.';
+        return;
+      }
+      await Data.saveClip(s.book, page, mp3.blob, 'mp3');
+      s.audio[page] = URL.createObjectURL(mp3.blob);
       s.busy = false; show(); s.status.textContent = 'Saved. Listen back, record again, or go to the next page.';
       if (window.Sound) Sound.tap();
     } catch (e) {
-      s.busy = false; show(); s.status.textContent = e.message;
+      console.error(e);
+      s.busy = false; show(); s.status.textContent = e && /could not be saved|connection/.test(e.message) ? e.message : 'That recording could not be saved. Please try again.';
     }
   }
 
@@ -265,7 +285,8 @@
     if (s) {
       clearInterval(s.timer); clearInterval(s.levelTimer);
       if (navigator.mediaDevices.removeEventListener) navigator.mediaDevices.removeEventListener('devicechange', listMics);
-      if (s.rec) { s.rec.onstop = null; try { s.rec.stop(); } catch (e) { /* already stopped */ } }
+      s.rec = false;
+      try { s.source.disconnect(); if (s.tap) { s.tap.disconnect(); if (s.tap.port) s.tap.port.onmessage = null; } } catch (e) { /* already disconnected */ }
       s.player.pause();
       s.stream.getTracks().forEach((t) => t.stop());      // lets go of the microphone
       try { s.ctx.close(); } catch (e) { /* already closed */ }
@@ -275,5 +296,5 @@
     if (onClose) onClose();
   }
 
-  window.Narrate = { open: open, _toMp3: toMp3 };
+  window.Narrate = { open: open, _encode: encode };
 })();
