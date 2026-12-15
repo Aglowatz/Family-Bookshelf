@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const MAX_SECONDS = 120;
+  const SILENT = 0.0015;      // below this (about -56 dB) the microphone is treated as hearing nothing
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
@@ -11,7 +12,7 @@
   const savedMic = () => { try { return localStorage.getItem(MIC_KEY) || ''; } catch (e) { return ''; } };
   const saveMic = (id) => { try { localStorage.setItem(MIC_KEY, id); } catch (e) { /* not remembered */ } };
   const micRequest = (id, exact) => ({
-    audio: Object.assign({ echoCancellation: true, noiseSuppression: true }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {})
+    audio: Object.assign({ echoCancellation: true, noiseSuppression: true, autoGainControl: true }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {})
   });
 
   /* How the microphone is captured. Whatever the browser records is then converted to MP3,
@@ -47,8 +48,10 @@
     for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / buf.numberOfChannels; }
     let peak = 0;
     for (let i = 0; i < n; i++) { const v = mono[i] < 0 ? -mono[i] : mono[i]; if (v > peak) peak = v; }
-    if (peak < 0.012) return { silent: true };
-    const gain = Math.min(4, 0.89 / peak);                       // bring quiet voices up to a comfortable level
+    if (peak < SILENT) return { silent: true };
+    // Many laptop microphones are very quiet. Bring the loudest moment up to a comfortable level,
+    // by as much as 40 times, so a faint recording still plays back clearly.
+    const gain = Math.min(40, 0.89 / peak);
     const enc = new lame.Mp3Encoder(1, buf.sampleRate, 64);
     const parts = []; const BLOCK = 1152 * 40;
     for (let at = 0; at < n; at += BLOCK) {
@@ -123,7 +126,8 @@
       s.analyser.getByteTimeDomainData(wave);
       let peak = 0; for (let i = 0; i < wave.length; i++) peak = Math.max(peak, Math.abs(wave[i] - 128) / 128);
       s.heard = Math.max(s.heard, peak);
-      s.level.style.width = Math.min(100, Math.round(Math.sqrt(peak) * 100)) + '%';
+      // shown on a loudness (decibel) scale, so a quiet microphone still moves the bar clearly
+      s.level.style.width = Math.max(0, Math.min(100, Math.round((20 * Math.log10(peak + 1e-6) + 60) / 60 * 100))) + '%';
     }, 80);
     const controls = el('div', 'rec-controls');
     s.prev = el('button', 'pill ghost', 'Back');
@@ -217,7 +221,7 @@
     s.timer = setInterval(() => {
       const secs = Math.floor((Date.now() - s.started) / 1000);
       s.status.textContent = 'Recording… ' + Math.floor(secs / 60) + ':' + (secs % 60 < 10 ? '0' : '') + (secs % 60) + '   Tap the button again when you finish the page.';
-      if (secs >= 3 && s.heard < 0.02) s.status.textContent = 'Recording… but no sound is reaching this microphone. Stop, then choose a different one in the Microphone list.';
+      if (secs >= 3 && s.heard < SILENT * 2) s.status.textContent = 'Recording… but no sound is reaching this microphone. Stop, then choose a different one in the Microphone list.';
       if (secs >= MAX_SECONDS) stop();
     }, 200);
     show();
@@ -271,5 +275,5 @@
     if (onClose) onClose();
   }
 
-  window.Narrate = { open: open };
+  window.Narrate = { open: open, _toMp3: toMp3 };
 })();
