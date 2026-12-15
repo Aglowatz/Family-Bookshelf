@@ -1,0 +1,8 @@
+// Tells Cloudflare how to publish the site: it is a folder of plain files, no build step.
+{
+  "name": "family-bookshelf",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./"
+  }
+}

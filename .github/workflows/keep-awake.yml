@@ -1,0 +1,17 @@
+# Free Supabase projects pause after a week with no activity.
+# This asks the database a one-word question every two days so it stays awake.
+name: Keep the database awake
+on:
+  schedule:
+    - cron: '17 9 */2 * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping
+        run: |
+          curl --fail --silent --show-error --max-time 30 \
+            -X POST "https://fbfbkipxklxycaktmdej.supabase.co/rest/v1/rpc/keep_awake" \
+            -H "apikey: sb_publishable_D4ohNVhV_AfgktCoilJ3yw_0c9GjFbj" \
+            -H "Content-Type: application/json" -d '{}'

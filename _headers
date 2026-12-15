@@ -1,0 +1,7 @@
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow
+  Permissions-Policy: camera=(), geolocation=(), microphone=(self)
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://fbfbkipxklxycaktmdej.supabase.co; media-src 'self' blob: https://fbfbkipxklxycaktmdej.supabase.co; connect-src 'self' https://fbfbkipxklxycaktmdej.supabase.co wss://fbfbkipxklxycaktmdej.supabase.co; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
