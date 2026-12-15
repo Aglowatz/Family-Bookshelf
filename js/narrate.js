@@ -11,14 +11,17 @@
   const MIC_KEY = 'fb.mic';
   const savedMic = () => { try { return localStorage.getItem(MIC_KEY) || ''; } catch (e) { return ''; } };
   const saveMic = (id) => { try { localStorage.setItem(MIC_KEY, id); } catch (e) { /* not remembered */ } };
-  // The microphone is used raw. The browser's echo-cancelling and noise-removal are meant for calls;
-  // on some computers they turn a speaking voice down to almost nothing.
-  const micRequest = (id, exact) => ({
-    audio: Object.assign({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {})
-  });
+  // Two ways to open the microphone. "Clean-up" on is the browser's normal mode (what video calls use);
+  // off asks for the raw microphone. Different sound hardware works with one or the other, so it is a
+  // switch on the recording screen, remembered per device.
+  const CLEAN_KEY = 'fb.micClean';
+  const cleanOn = () => { try { return localStorage.getItem(CLEAN_KEY) !== '0'; } catch (e) { return true; } };
+  const saveClean = (on) => { try { localStorage.setItem(CLEAN_KEY, on ? '1' : '0'); } catch (e) { /* not remembered */ } };
+  const micRequest = (id, exact) => {
+    const on = cleanOn();
+    return { audio: Object.assign({ echoCancellation: on, noiseSuppression: on, autoGainControl: on }, id ? { deviceId: exact ? { exact: id } : { ideal: id } } : {}) };
+  };
 
-  /* The microphone is captured as raw sound straight from the browser's audio engine (the same
-     signal the level bar shows), then saved as MP3, which plays on every phone, tablet and computer. */
   const canRecord = () => !!((window.AudioContext || window.webkitAudioContext) && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
   const db = (v) => (v > 0 ? Math.round(20 * Math.log10(v)) + ' dB' : 'silent');
@@ -152,6 +155,10 @@
     s.meter = el('div', 'rec-meter on'); s.level = el('div', 'rec-level'); s.meter.appendChild(s.level);
     s.micRow.appendChild(s.meter);
     s.info = el('div', 'rec-info');
+    s.cleanRow = el('label', 'rec-clean');
+    s.clean = el('input'); s.clean.type = 'checkbox'; s.clean.checked = cleanOn();
+    s.cleanRow.append(s.clean, el('span', null, 'Voice clean-up (if the bar does not move when you speak, switch this and try again)'));
+    s.clean.addEventListener('change', () => { saveClean(s.clean.checked); switchMic(s.mic.value || ''); });
     s.mic.addEventListener('change', () => switchMic(s.mic.value));
     listMics();
     if (navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener('devicechange', listMics);
@@ -167,7 +174,7 @@
       s.heard = Math.max(s.heard, peak);
       // shown on a loudness (decibel) scale, so a quiet microphone still moves the bar clearly
       s.level.style.width = Math.max(0, Math.min(100, Math.round((20 * Math.log10(peak + 1e-6) + 60) / 60 * 100))) + '%';
-      if (!s.busy && !s.note) s.info.textContent = 'Level now ' + db(peak) + ' · loudest so far ' + db(s.heard) + ' · ' + (s.ctx.sampleRate / 1000) + ' kHz · ' + s.method;
+      if (!s.busy && !s.note) s.info.textContent = 'Level now ' + db(peak) + ' · loudest so far ' + db(s.heard) + ' · ' + (s.ctx.sampleRate / 1000) + ' kHz · ' + s.method + ' · clean-up ' + (cleanOn() ? 'on' : 'off');
     }, 80);
     const controls = el('div', 'rec-controls');
     s.prev = el('button', 'pill ghost', 'Back');
@@ -176,7 +183,7 @@
     s.next = el('button', 'pill', 'Next page');
     controls.append(s.prev, s.play, s.recBtn, s.next);
     s.dots = el('div', 'rec-dots');
-    root.append(top, stage, s.label, s.micRow, s.status, controls, s.dots, s.info);
+    root.append(top, stage, s.label, s.micRow, s.cleanRow, s.status, controls, s.dots, s.info);
 
     s.prev.addEventListener('click', () => go(-1));
     s.next.addEventListener('click', () => go(1));
@@ -202,7 +209,11 @@
     const track = s.stream.getAudioTracks()[0];
     const current = (track && track.getSettings && track.getSettings().deviceId) || '';
     s.mic.innerHTML = '';
-    devices.forEach((d, i) => { const o = el('option', null, d.label || 'Microphone ' + (i + 1)); o.value = d.deviceId; s.mic.appendChild(o); });
+    devices.forEach((d, i) => {
+      const name = d.label || 'Microphone ' + (i + 1);
+      const loopback = /stereo mix|what u hear|loopback|wave out/i.test(name);      // records the speakers, not a voice
+      const o = el('option', null, name + (loopback ? ' — not a microphone' : '')); o.value = d.deviceId; s.mic.appendChild(o);
+    });
     if (current) s.mic.value = current;
     s.micRow.classList.toggle('single', devices.length < 2);
   }
@@ -210,7 +221,7 @@
   async function switchMic(id) {
     if (!s || s.rec || s.busy) return;
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia(micRequest(id, true)); }
+    try { stream = await navigator.mediaDevices.getUserMedia(micRequest(id, !!id)); }
     catch (e) { s.status.textContent = 'That microphone could not be used. Choose another one.'; listMics(); return; }
     if (!s) { stream.getTracks().forEach((t) => t.stop()); return; }
     s.stream.getTracks().forEach((t) => t.stop());
@@ -219,7 +230,7 @@
     s.source = s.ctx.createMediaStreamSource(stream); s.source.connect(s.analyser); s.source.connect(s.tap);
     if (s.ctx.state === 'suspended') s.ctx.resume();
     s.heard = 0;
-    saveMic(id);
+    if (id) saveMic(id);
     s.status.textContent = 'Microphone changed. Say something: the bar should move.';
   }
 
@@ -233,7 +244,7 @@
     s.next.textContent = s.page === n - 1 ? 'Finish' : 'Next page';
     s.play.disabled = !s.audio[s.page] || !!s.rec || s.busy;
     s.recBtn.disabled = s.busy;
-    s.mic.disabled = !!s.rec || s.busy;
+    s.mic.disabled = s.clean.disabled = !!s.rec || s.busy;
     s.recBtn.classList.toggle('on', !!s.rec);
     s.dots.innerHTML = '';
     for (let i = 0; i < n; i++) s.dots.appendChild(el('span', 'rec-dot' + (s.audio[i] ? ' has' : '') + (i === s.page ? ' here' : '')));

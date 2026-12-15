@@ -507,3 +507,5 @@ body.shared #btn-menu, body.shared .shelf-empty { display: none !important; }
 .rec-status { min-height: 2.800em; }
 
 .rec-info { font-size: 12px; opacity: .6; text-align: center; min-height: 1.300em; font-variant-numeric: tabular-nums; }
+.rec-clean { display: flex; align-items: center; gap: 8px; font-size: 12.500px; opacity: .8; max-width: 560px; cursor: pointer; }
+.rec-clean input { width: 16px; height: 16px; accent-color: #e3b866; flex: none; }
