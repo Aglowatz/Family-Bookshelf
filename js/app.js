@@ -19,7 +19,7 @@
     eye: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></svg>',
     eyeOff: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><path d="M4 4l16 16"/></svg>',
     x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-    read: '<svg viewBox="0 0 24 24"><path d="M3 5.500c3-1 6-1 9 .800 3-1.800 6-1.800 9-.800v12.500c-3-1-6-1-9 .800-3-1.800-6-1.800-9-.800z"/><path d="M12 6.300v12.500"/></svg>',
+    read: '<svg viewBox="0 0 24 24"><circle cx="8" cy="7.500" r="3.300"/><path d="M2 20.500c.600-4 2.900-6 6-6s5.400 2 6 6"/><path d="M15.500 5.500a4 4 0 0 1 0 5.500M18.300 3a8 8 0 0 1 0 10.500"/></svg>',
     readOn: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>'
   };
 
@@ -397,6 +397,7 @@
   let reading = false;
   let readToken = 0;           // changes whenever playback should start over or stop
   let kickTimer = null;
+  let clipWarned = false;
   const player = new Audio();
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -408,7 +409,8 @@
     const b = $('btn-read');
     b.innerHTML = on ? ICONS.readOn : ICONS.read;
     b.classList.toggle('active', on);
-    b.setAttribute('aria-label', on ? 'Stop reading to me' : 'Read to me');
+    b.setAttribute('aria-label', on ? 'Stop reading' : 'Read to me');
+    b.dataset.tip = on ? 'Stop reading' : 'Read to me';
     if (on) kickReading();
   }
   function kickReading() {
@@ -419,10 +421,11 @@
   function playClip(url, token) {
     return new Promise((resolve) => {
       const done = () => { player.onended = player.onerror = null; resolve(); };
-      player.onended = done; player.onerror = done;
+      const failed = () => { if (!clipWarned) { clipWarned = true; toast('A recording could not be played on this device.'); } done(); };
+      player.onended = done; player.onerror = failed;
       player.src = url;
       const p = player.play();
-      if (p && p.catch) p.catch(done);
+      if (p && p.catch) p.catch((e) => { if (e && e.name === 'AbortError') done(); else failed(); });
       const watch = setInterval(() => { if (token !== readToken) { clearInterval(watch); done(); } else if (player.ended) clearInterval(watch); }, 200);
     });
   }
@@ -505,11 +508,16 @@
   /* ───────── Buttons and keys ───────── */
   function syncSound() {
     const html = Sound.isMuted() ? ICONS.soundOff : ICONS.soundOn;
+    const tip = Sound.isMuted() ? 'Turn sound effects on' : 'Turn sound effects off';
     $('btn-sound').innerHTML = html; $('shelf-sound').innerHTML = html;
+    $('btn-sound').dataset.tip = tip; $('shelf-sound').dataset.tip = tip;
   }
   function toggleSound() { Sound.setMuted(!Sound.isMuted()); syncSound(); }
 
   $('btn-close').innerHTML = ICONS.close;
+  $('btn-close').dataset.tip = 'Back to the shelf';
+  $('btn-full').dataset.tip = 'Full screen';
+  $('btn-menu').dataset.tip = 'Menu';
   $('btn-prev').innerHTML = ICONS.prev;
   $('btn-next').innerHTML = ICONS.next;
   $('btn-full').innerHTML = ICONS.full;

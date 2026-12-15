@@ -58,7 +58,7 @@ async function openLink(token: unknown) {
   const { data: nar, error: narErr } = await admin.from("narrations").select("pages").eq("book_id", book.id).maybeSingle();
   if (narErr) console.error(narErr);                       // the book still opens without sound
   const clips = Object.entries((nar?.pages ?? {}) as Record<string, string>)
-    .filter(([n, f]) => /^[0-9]+$/.test(n) && /^a[0-9]{2}-[a-z0-9]{6}\.(m4a|webm)$/.test(String(f)));
+    .filter(([n, f]) => /^[0-9]+$/.test(n) && /^a[0-9]{2}-[a-z0-9]{6}\.(mp3|m4a|webm)$/.test(String(f)));
   const firstClip = paths.length;
   for (const [, f] of clips) paths.push(`${book.folder}/${f}`);
 

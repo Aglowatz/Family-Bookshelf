@@ -311,7 +311,7 @@
       async saveClip(book, page, blob, ext) {
         const rand = Array.from({ length: 6 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
         const name = 'a' + pad(page + 1) + '-' + rand + '.' + ext;
-        const up = await files.upload(book.folder + '/' + name, blob, { contentType: ext === 'm4a' ? 'audio/mp4' : 'audio/webm', cacheControl: '31536000', upsert: false });
+        const up = await files.upload(book.folder + '/' + name, blob, { contentType: ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : 'audio/webm', cacheControl: '31536000', upsert: false });
         fail(up.error, 'The recording could not be saved. Check your connection and try again.');
         const { data: row, error: readErr } = await sb.from('narrations').select('pages').eq('book_id', book.id).maybeSingle();
         fail(readErr, 'The recording could not be saved.');

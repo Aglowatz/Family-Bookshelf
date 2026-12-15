@@ -484,3 +484,21 @@ body.shared #btn-menu, body.shared .shelf-empty { display: none !important; }
 .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: rgba(255, 240, 210, .25); }
 .rec-dot.has { background: #4cd97b; }
 .rec-dot.here { outline: 2px solid var(--cream); outline-offset: 2px; }
+
+/* hover labels on the round buttons (mouse only) */
+.icon-btn { position: relative; }
+@media (hover: hover) {
+  .icon-btn[data-tip]:hover::after {
+    content: attr(data-tip); position: absolute; top: calc(100% + 8px); right: 0; z-index: 30;
+    padding: 6px 10px; border-radius: 8px; white-space: nowrap;
+    font-size: 13px; font-weight: 700; color: #3b2414; background: #fbf3df; box-shadow: 0 6px 16px rgba(0,0,0,.45);
+    pointer-events: none;
+  }
+  #btn-close[data-tip]:hover::after, #btn-menu[data-tip]:hover::after { right: auto; left: 0; }
+}
+.shelf-head .icon-btn { position: absolute; }
+
+/* microphone level while recording */
+.rec-meter { width: min(320px, 70%); height: 8px; border-radius: 999px; background: rgba(255, 240, 210, .18); overflow: hidden; visibility: hidden; }
+.rec-meter.on { visibility: visible; }
+.rec-level { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #4cd97b, #ffe14d, #ff5a5f); transition: width .08s linear; }

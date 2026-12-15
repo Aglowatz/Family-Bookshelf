@@ -227,6 +227,8 @@ select pg_temp.expect('once asked: the book is on Fay''s shelf',
   (select count(*) = 1 from public.shelf_items where user_id = :F::uuid and book_id = '40000000-0000-0000-0000-000000000001'));
 select pg_temp.expect('the narrator can upload a sound file',
   pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a01-abc123.m4a')$$) = 1);
+select pg_temp.expect('the narrator can upload an MP3 sound file',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a02-mp3mp3.mp3')$$) = 1);
 select pg_temp.expect('the narrator cannot upload or replace a page picture',
   pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/p02.webp')$$) = -1
   and pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a01-abc123.m4a.webp')$$) = -1);
@@ -258,7 +260,7 @@ select pg_temp.expect('after that: Fay cannot see the book, change the narration
   and pg_temp.try(:F, 'authenticated', $$update public.narrations set pages = '{}'$$) = 0
   and pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a03-qqqqqq.m4a')$$) = -1);
 select pg_temp.expect('the uploader can delete the sound files and the narration',
-  pg_temp.try(:E, 'authenticated', $$delete from storage.objects where name like 'eli-story/a%'$$) = 1
+  pg_temp.try(:E, 'authenticated', $$delete from storage.objects where name like 'eli-story/a%'$$) = 2
   and pg_temp.try(:E, 'authenticated', 'delete from public.narrations') = 1);
 insert into public.narrations (book_id, recorded_by) values ('40000000-0000-0000-0000-000000000001', :E::uuid);
 delete from public.books where id = '40000000-0000-0000-0000-000000000001';
