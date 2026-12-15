@@ -18,7 +18,9 @@
     menu: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.2" r="3.6"/><path d="M4.8 20c.8-3.8 3.7-5.6 7.2-5.6s6.400 1.800 7.200 5.600"/></svg>',
     eye: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></svg>',
     eyeOff: '<svg viewBox="0 0 24 24"><path d="M2.500 12s3.500-6.500 9.500-6.500 9.500 6.500 9.500 6.500-3.500 6.500-9.500 6.500S2.500 12 2.500 12z"/><path d="M4 4l16 16"/></svg>',
-    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+    x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    read: '<svg viewBox="0 0 24 24"><path d="M3 5.500c3-1 6-1 9 .800 3-1.800 6-1.800 9-.800v12.500c-3-1-6-1-9 .800-3-1.800-6-1.800-9-.800z"/><path d="M12 6.300v12.500"/></svg>',
+    readOn: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>'
   };
 
   const store = {
@@ -231,6 +233,9 @@
     opening = true;
     try { pageUrls = await book.pageUrls(); }
     catch (e) { opening = false; toast(e.message); return; }
+    try { audioMap = book.audioUrls ? await book.audioUrls() : {}; } catch (e) { audioMap = {}; }
+    $('btn-read').hidden = !Object.keys(audioMap).length;
+    setReading(false);
     opening = false;
     if (closeTimer) finishClose();
     current = book;
@@ -286,6 +291,7 @@
 
   function closeBook(fromHistory) {
     if (!current) return;
+    setReading(false);
     Sound.closeBook();
     current = null;
     shelfView.hidden = false;
@@ -372,15 +378,73 @@
       store.set('fb.page.' + book.id, String(e.data));
       setOffset(e.data);
       updateCount();
+      kickReading();
     });
     flip.on('changeState', (e) => {
       if (e.data === 'flipping') Sound.pageTurn();
+      if (e.data === 'flipping' || e.data === 'user_fold') { readToken++; player.pause(); }   // a turning page interrupts the voice
+      else if (e.data === 'read') kickReading();
       // Leaving a cover: slide the book back to the middle while the page turns.
       if (e.data === 'flipping' || e.data === 'user_fold') holder.style.transform = 'translateX(0)';
       else if (e.data === 'read') setOffset(flip.getCurrentPageIndex());
     });
     flip.loadFromHTML(nodes);
     return m;
+  }
+
+  /* ───────── Read to me: play each page's recording, then turn the page ───────── */
+  let audioMap = {};           // page number -> link to its recording
+  let reading = false;
+  let readToken = 0;           // changes whenever playback should start over or stop
+  let kickTimer = null;
+  const player = new Audio();
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function setReading(on) {
+    reading = on;
+    readToken++;
+    player.pause();
+    clearTimeout(kickTimer);
+    const b = $('btn-read');
+    b.innerHTML = on ? ICONS.readOn : ICONS.read;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-label', on ? 'Stop reading to me' : 'Read to me');
+    if (on) kickReading();
+  }
+  function kickReading() {
+    if (!reading) return;
+    clearTimeout(kickTimer);
+    kickTimer = setTimeout(readCurrent, 150);
+  }
+  function playClip(url, token) {
+    return new Promise((resolve) => {
+      const done = () => { player.onended = player.onerror = null; resolve(); };
+      player.onended = done; player.onerror = done;
+      player.src = url;
+      const p = player.play();
+      if (p && p.catch) p.catch(done);
+      const watch = setInterval(() => { if (token !== readToken) { clearInterval(watch); done(); } else if (player.ended) clearInterval(watch); }, 200);
+    });
+  }
+  async function readCurrent() {
+    if (!reading || !flip || !current) return;
+    const token = ++readToken;
+    const i = flip.getCurrentPageIndex();
+    const right = spreadMode && i > 0 ? Math.min(i + 1, lastIndex) : i;
+    const pages = (right > i ? [i, right] : [i]).filter((p) => p < current.pageCount);
+    if (!pages.length) { setReading(false); return; }            // reached "The End"
+    let heard = false;
+    for (const p of pages) {
+      if (!audioMap[p]) continue;
+      await playClip(audioMap[p], token);
+      if (token !== readToken || !reading) return;
+      heard = true;
+      await wait(450);
+      if (token !== readToken || !reading) return;
+    }
+    if (!heard) { await wait(2500); if (token !== readToken || !reading) return; }   // a page with no recording: pause, then move on
+    if (right >= lastIndex) { setReading(false); return; }
+    flip.flipNext();
   }
 
   /* In two-page view a closed book (front or back cover) sits in the middle of the screen. */
@@ -457,6 +521,8 @@
   $('btn-next').addEventListener('click', next);
   $('btn-full').addEventListener('click', () => { Sound.tap(); toggleFull(); });
   $('btn-sound').addEventListener('click', toggleSound);
+  $('btn-read').innerHTML = ICONS.read;
+  $('btn-read').addEventListener('click', () => { Sound.tap(); setReading(!reading); });
   $('shelf-sound').addEventListener('click', toggleSound);
 
   document.addEventListener('keydown', (e) => {

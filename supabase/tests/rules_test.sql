@@ -205,3 +205,61 @@ delete from public.books where id = '30000000-0000-0000-0000-000000000001';
 select pg_temp.expect('deleting a book switches off its links', (select count(*) = 0 from public.share_links));
 select pg_temp.expect('the admin''s invite screen now includes member ids',
   pg_temp.try(:A, 'authenticated', 'select user_id from public.invite_list() where user_id is not null') >= 3);
+
+-- ═════════ phase 4: narration ═════════
+-- Eli uploads a private book and asks Fay to narrate it. Alex (admin) and Dana are bystanders.
+insert into public.books (id, owner, title, folder, page_count) values
+  ('40000000-0000-0000-0000-000000000001', :E::uuid, 'Eli story', 'eli-story', 5);
+insert into storage.objects (bucket_id, name) values ('books', 'eli-story/p01.webp');
+select pg_temp.expect('before being asked: Fay cannot see the private book', pg_temp.try(:F, 'authenticated', $$select * from public.books where folder = 'eli-story'$$) = 0);
+select pg_temp.expect('before being asked: Fay cannot add a narration',
+  pg_temp.try(:F, 'authenticated', $$insert into public.narrations (book_id, recorded_by) values ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+select pg_temp.expect('before being asked: Fay cannot upload a sound file',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a01-abc123.m4a')$$) = -1);
+select pg_temp.expect('a bystander cannot make herself the narrator',
+  pg_temp.try(:F, 'authenticated', $$update public.books set narrator = '00000000-0000-0000-0000-00000000000f' where folder = 'eli-story'$$) = 0);
+select pg_temp.expect('the uploader can ask Fay to narrate',
+  pg_temp.try(:E, 'authenticated', $$update public.books set narrator = '00000000-0000-0000-0000-00000000000f' where folder = 'eli-story'$$) = 1);
+select pg_temp.expect('once asked: Fay can see the book and its pictures',
+  pg_temp.try(:F, 'authenticated', $$select * from public.books where folder = 'eli-story'$$) = 1
+  and pg_temp.try(:F, 'authenticated', $$select * from storage.objects where name like 'eli-story/%'$$) = 1);
+select pg_temp.expect('once asked: the book is on Fay''s shelf',
+  (select count(*) = 1 from public.shelf_items where user_id = :F::uuid and book_id = '40000000-0000-0000-0000-000000000001'));
+select pg_temp.expect('the narrator can upload a sound file',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a01-abc123.m4a')$$) = 1);
+select pg_temp.expect('the narrator cannot upload or replace a page picture',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/p02.webp')$$) = -1
+  and pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a01-abc123.m4a.webp')$$) = -1);
+select pg_temp.expect('the narrator cannot delete a page picture', pg_temp.try(:F, 'authenticated', $$delete from storage.objects where name = 'eli-story/p01.webp'$$) = 0);
+select pg_temp.expect('the narrator can save the narration record',
+  pg_temp.try(:F, 'authenticated', $$insert into public.narrations (book_id, recorded_by, pages) values ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f', '{"0":"a01-abc123.m4a"}')$$) = 1);
+select pg_temp.expect('the narrator cannot save it under someone else''s name',
+  pg_temp.try(:F, 'authenticated', $$update public.narrations set recorded_by = '00000000-0000-0000-0000-00000000000e'$$) = -1);
+select pg_temp.expect('the narrator cannot rename, share or re-assign the book',
+  pg_temp.try(:F, 'authenticated', $$update public.books set title = 'x' where folder = 'eli-story'$$) = 0
+  and pg_temp.try(:F, 'authenticated', $$update public.books set in_library = true where folder = 'eli-story'$$) = 0
+  and pg_temp.try(:F, 'authenticated', $$update public.books set narrator = '00000000-0000-0000-0000-00000000000d' where folder = 'eli-story'$$) = 0);
+select pg_temp.expect('the narrator cannot make a share link or send the book on',
+  pg_temp.try(:F, 'authenticated', $$insert into public.share_links (book_id, created_by) values ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f')$$) = -1
+  and pg_temp.try(:F, 'authenticated', $$insert into public.book_recipients (book_id, user_id, sent_by) values ('40000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+select pg_temp.expect('a bystander cannot see, change or delete the narration',
+  pg_temp.try(:D, 'authenticated', 'select * from public.narrations') = 0
+  and pg_temp.try(:D, 'authenticated', $$update public.narrations set pages = '{}'$$) = 0
+  and pg_temp.try(:D, 'authenticated', 'delete from public.narrations') = 0);
+select pg_temp.expect('a bystander cannot upload or delete sound files',
+  pg_temp.try(:D, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a02-zzzzzz.m4a')$$) = -1
+  and pg_temp.try(:D, 'authenticated', $$delete from storage.objects where name like 'eli-story/a%'$$) = 0);
+select pg_temp.expect('not signed in: cannot read narrations', pg_temp.try(null, 'anon', 'select * from public.narrations') = -1);
+select pg_temp.expect('the uploader can see the narration', pg_temp.try(:E, 'authenticated', 'select * from public.narrations') = 1);
+select pg_temp.expect('the uploader can take the job back',
+  pg_temp.try(:E, 'authenticated', $$update public.books set narrator = null where folder = 'eli-story'$$) = 1);
+select pg_temp.expect('after that: Fay cannot see the book, change the narration or upload sound',
+  pg_temp.try(:F, 'authenticated', $$select * from public.books where folder = 'eli-story'$$) = 0
+  and pg_temp.try(:F, 'authenticated', $$update public.narrations set pages = '{}'$$) = 0
+  and pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-story/a03-qqqqqq.m4a')$$) = -1);
+select pg_temp.expect('the uploader can delete the sound files and the narration',
+  pg_temp.try(:E, 'authenticated', $$delete from storage.objects where name like 'eli-story/a%'$$) = 1
+  and pg_temp.try(:E, 'authenticated', 'delete from public.narrations') = 1);
+insert into public.narrations (book_id, recorded_by) values ('40000000-0000-0000-0000-000000000001', :E::uuid);
+delete from public.books where id = '40000000-0000-0000-0000-000000000001';
+select pg_temp.expect('deleting a book deletes its narration record', (select count(*) = 0 from public.narrations));

@@ -45,7 +45,7 @@ async function openLink(token: unknown) {
     return reply(404, { error: "This link is not active." });
   }
   const { data: link, error } = await admin.from("share_links")
-    .select("book:books(title, folder, page_count, ratio, ext)")
+    .select("book:books(id, title, folder, page_count, ratio, ext)")
     .eq("token", token).maybeSingle();
   if (error) { console.error(error); return reply(500, { error: "Something went wrong." }); }
   // deno-lint-ignore no-explicit-any
@@ -54,12 +54,22 @@ async function openLink(token: unknown) {
 
   const paths = [`${book.folder}/cover.${book.ext}`];
   for (let i = 1; i <= book.page_count; i++) paths.push(`${book.folder}/p${pad(i)}.${book.ext}`);
+  // recorded narration, if the book has one: page number -> sound file
+  const { data: nar, error: narErr } = await admin.from("narrations").select("pages").eq("book_id", book.id).maybeSingle();
+  if (narErr) console.error(narErr);                       // the book still opens without sound
+  const clips = Object.entries((nar?.pages ?? {}) as Record<string, string>)
+    .filter(([n, f]) => /^[0-9]+$/.test(n) && /^a[0-9]{2}-[a-z0-9]{6}\.(m4a|webm)$/.test(String(f)));
+  const firstClip = paths.length;
+  for (const [, f] of clips) paths.push(`${book.folder}/${f}`);
+
   const signed = await files.createSignedUrls(paths, 60 * 60 * 3);
   if (signed.error || !signed.data) { console.error(signed.error); return reply(500, { error: "Something went wrong." }); }
   const urls = signed.data.map((d) => d.signedUrl ?? "");
+  const audio: Record<string, string> = {};
+  clips.forEach(([n], i) => { if (urls[firstClip + i]) audio[n] = urls[firstClip + i]; });
   return reply(200, {
     title: book.title, ratio: Number(book.ratio), pageCount: book.page_count,
-    cover: urls[0], pages: urls.slice(1),
+    cover: urls[0], pages: urls.slice(1, firstClip), audio,
   });
 }
 
@@ -86,6 +96,19 @@ async function removeMember(req: Request, userId: unknown) {
     if (list && list.length) {
       const { error: rmErr } = await files.remove(list.map((f) => `${b.folder}/${f.name}`));
       if (rmErr) { console.error(rmErr); return reply(500, { error: "Could not delete their pictures." }); }
+    }
+  }
+  // 1b. narration they recorded for other people's books (their voice)
+  const { data: voices, error: voiceErr } = await admin.from("narrations")
+    .select("pages, book:books(folder)").eq("recorded_by", userId);
+  if (voiceErr) { console.error(voiceErr); return reply(500, { error: "Could not read their recordings." }); }
+  for (const v of voices ?? []) {
+    // deno-lint-ignore no-explicit-any
+    const folder = (v as any).book?.folder;
+    const names = Object.values((v.pages ?? {}) as Record<string, string>);
+    if (folder && names.length) {
+      const { error: rmErr } = await files.remove(names.map((n) => `${folder}/${n}`));
+      if (rmErr) { console.error(rmErr); return reply(500, { error: "Could not delete their recordings." }); }
     }
   }
   // 2. the invitation, so they cannot simply sign in again

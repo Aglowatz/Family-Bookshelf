@@ -166,10 +166,21 @@
       mid.appendChild(el('b', null, book.title));
       const where = [book.inLibrary ? 'Shared library' : 'Just me'];
       if (book.recipients.length) where.push('sent to ' + book.recipients.length);
-      if (!book.mine) where.push('uploaded by someone else');
+      const asked = !book.mine && book.canNarrate && Data.mode === 'live';
+      if (asked) { where.length = 0; where.push('You have been asked to record the narration'); }
+      else if (!book.mine) where.push('uploaded by someone else');
       mid.appendChild(el('small', null, where.join(' · ')));
-      const edit = el('button', 'pill small', 'Edit'); edit.addEventListener('click', () => editBook(book, members));
-      row.append(img, mid, edit); list.appendChild(row);
+      row.append(img, mid);
+      if (asked) {
+        const rec = el('button', 'pill small', 'Record');
+        rec.addEventListener('click', () => { $('manage').hidden = true; window.Narrate.open(book, () => { $('manage').hidden = false; }); });
+        row.appendChild(rec);
+      }
+      if (book.mine || !asked) {
+        const edit = el('button', 'pill small', 'Edit'); edit.addEventListener('click', () => editBook(book, members));
+        row.appendChild(edit);
+      }
+      list.appendChild(row);
     });
     body.appendChild(list);
   }
@@ -186,6 +197,7 @@
     right.appendChild(sharing);
     top.append(img, right); body.appendChild(top);
 
+    if (book.mine) body.appendChild(narrationSection(book, members));
     if (book.mine) body.appendChild(shareSection(book));
 
     const actions = el('div', 'form-actions');
@@ -212,6 +224,49 @@
       try { await Data.deleteBook(book); await window.App.reloadShelf(); toast('Deleted.'); myBooks(); }
       catch (e) { del.textContent = 'Delete book'; problem(e); }
     });
+  }
+
+  /* narration for one book: who may record, record, delete */
+  function narrationSection(book, members) {
+    const wrap = el('div', 'form-block share-block');
+    wrap.appendChild(el('div', 'form-label', 'Narration'));
+    const status = el('small', 'hint', 'Checking…'); wrap.appendChild(status);
+    const row = el('div', 'narr-row');
+    const rec = el('button', 'pill small', 'Record narration');
+    const del = el('button', 'pill small ghost', 'Delete narration'); del.hidden = true;
+    row.append(rec, del); wrap.appendChild(row);
+
+    const who = el('label', 'narr-who');
+    who.appendChild(el('span', null, 'Who may record: '));
+    const sel = el('select', 'text-input');
+    const me = el('option', null, 'Only me'); me.value = ''; sel.appendChild(me);
+    members.forEach((m) => { const o = el('option', null, m.name); o.value = m.id; sel.appendChild(o); });
+    sel.value = book.narratorId || '';
+    who.appendChild(sel);
+    if (members.length) wrap.appendChild(who);
+    sel.addEventListener('change', async () => {
+      try { await Data.setNarrator(book.id, sel.value || null); book.narratorId = sel.value || null; toast(sel.value ? 'They will find the book in their “My books” list.' : 'Saved.'); }
+      catch (e) { toast(e.message); sel.value = book.narratorId || ''; }
+    });
+
+    async function refresh() {
+      let clips = {};
+      try { clips = await book.audioUrls(); } catch (e) { /* treated as none */ }
+      const n = Object.keys(clips).length;
+      status.textContent = n ? 'Recorded for ' + n + ' of ' + book.pageCount + ' pages. Readers get a “Read to me” button.' : 'No narration yet.';
+      rec.textContent = n ? 'Record more or redo' : 'Record narration';
+      del.hidden = !n;
+    }
+    rec.addEventListener('click', () => { $('manage').hidden = true; window.Narrate.open(book, () => { $('manage').hidden = false; refresh(); }); });
+    let armed = false;
+    del.addEventListener('click', async () => {
+      if (!armed) { armed = true; del.textContent = 'Tap again to delete'; setTimeout(() => { armed = false; del.textContent = 'Delete narration'; }, 4000); return; }
+      del.disabled = true;
+      try { await Data.deleteNarration(book); toast('Narration deleted.'); } catch (e) { toast(e.message); }
+      del.disabled = false; armed = false; del.textContent = 'Delete narration'; refresh();
+    });
+    refresh();
+    return wrap;
   }
 
   /* share links for one book */

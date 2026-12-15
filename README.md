@@ -4,9 +4,9 @@ A private bookshelf of homemade storybooks for family and friends. Tap a book, f
 
 ## Status
 
-Phase 3: members add books by choosing a PDF (converted to pictures in their own browser), keep
-them private or put them in the shared library, send them to chosen members (marked NEW), and
-create share links that open one book without signing in. The admin can invite and remove people.
+All four phases are built: the shelf and page-flip reader; Google sign-in with personal shelves;
+uploads, the shared library, sending, share links and invitations; and recorded narration with a
+"Read to me" button that turns the pages.
 
 ## How it runs
 
@@ -19,6 +19,7 @@ create share links that open one book without signing in. The admin can invite a
 - `index.html`, `css/style.css`, `js/app.js` — the shelf and the reader
 - `js/data.js` — people, books and shelves (live and demo versions)
 - `js/manage.js`, `js/pdfconvert.js` — adding, editing and deleting books; PDF conversion; invites
+- `js/narrate.js` — recording narration, one page at a time
 - `js/deco.js` — the sky, animals and rainbow around the shelf
 - `supabase/` — database setup, permission rules and their tests
 - `supabase/functions/bookshelf/` — the server function behind share links and member removal

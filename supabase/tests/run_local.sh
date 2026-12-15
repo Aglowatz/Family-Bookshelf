@@ -18,4 +18,7 @@ $P -f "$HERE/../004_phase3.sql" >/dev/null
 $P -f "$HERE/../004_phase3.sql" >/dev/null
 $P -f "$HERE/../005_share_links.sql" >/dev/null
 $P -f "$HERE/../005_share_links.sql" >/dev/null
+$P -f "$HERE/../006_server_access.sql" >/dev/null
+$P -f "$HERE/../007_narration.sql" >/dev/null
+$P -f "$HERE/../007_narration.sql" >/dev/null
 $P -f "$HERE/rules_test.sql"
