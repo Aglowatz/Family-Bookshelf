@@ -301,6 +301,19 @@
   }
 
   /* ───────── Invite people (admin) ───────── */
+  /* Says plainly whether an email really went out. */
+  function inviteResult(email, r) {
+    if (r && r.emailed) { toast('Invitation emailed to ' + email + '.'); return; }
+    const body = $('manage-body'); if (!body) return;
+    const old = body.querySelector('.invite-note'); if (old) old.remove();
+    const note = el('p', 'form-error invite-note');
+    if (r && r.why === 'joined') note.textContent = email + ' has already joined, so no email was sent.';
+    else if (r && r.why === 'send-failed') note.textContent = email + ' is on the list, but the email did not go out' + (r.detail ? ' (' + r.detail + ')' : '') + '. Send them the link yourself, or try "Send again".';
+    else note.textContent = email + ' is on the list and can sign in, but email is not set up yet, so nothing was sent. Send them the link yourself: ' + location.origin;
+    const form = body.querySelector('.invite-form');
+    if (form) form.insertAdjacentElement('afterend', note); else body.prepend(note);
+  }
+
   async function invitePeople() {
     const body = openSheet('Invite people');
     body.appendChild(el('div', 'spinner dark'));
@@ -311,13 +324,14 @@
     const input = el('input', 'text-input'); input.type = 'email'; input.placeholder = 'name@gmail.com'; input.required = true;
     const add = el('button', 'pill', 'Invite'); add.type = 'submit';
     form.append(input, add); body.appendChild(form);
-    body.appendChild(el('small', 'hint', 'Use the address of their Google account. They can then sign in with Google.'));
+    body.appendChild(el('small', 'hint', 'Use the address of their Google account. They get an email with the link and can then sign in with Google.'));
     const err = el('p', 'form-error'); err.hidden = true; body.appendChild(err);
     form.addEventListener('submit', async (e) => {
       e.preventDefault(); err.hidden = true;
       const email = input.value.trim().toLowerCase(); if (!email) return;
       add.disabled = true;
-      try { await Data.addInvite(email); invitePeople(); } catch (ex) { err.textContent = ex.message; err.hidden = false; add.disabled = false; }
+      try { const r = await Data.addInvite(email); await invitePeople(); inviteResult(email, r); }
+      catch (ex) { err.textContent = ex.message; err.hidden = false; add.disabled = false; }
     });
     const rows = el('div', 'book-list');
     list.forEach((p) => {
@@ -327,6 +341,13 @@
       mid.appendChild(el('small', null, (p.joined ? p.email + ' · joined' : 'not signed in yet') + (p.isAdmin ? ' · admin' : '')));
       row.appendChild(mid);
       if (!p.isAdmin && !p.joined) {
+        const again = el('button', 'pill small ghost', 'Send again');
+        again.addEventListener('click', async () => {
+          again.disabled = true; again.textContent = 'Sending…';
+          try { inviteResult(p.email, await Data.addInvite(p.email)); } catch (ex) { toast(ex.message); }
+          again.disabled = false; again.textContent = 'Send again';
+        });
+        row.appendChild(again);
         const rm = el('button', 'pill small ghost', 'Remove');
         rm.addEventListener('click', async () => { rm.disabled = true; try { await Data.removeInvite(p.email); invitePeople(); } catch (ex) { toast(ex.message); rm.disabled = false; } });
         row.appendChild(rm);

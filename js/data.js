@@ -93,7 +93,10 @@
       async deleteNarration(book) { delete demoVoice[book.id]; },
       async setNarrator(id, userId) { const b = all().find((x) => x.id === id); if (b) b.narratorId = userId; },
       async invites() { return invites; },
-      async addInvite(email) { invites.push({ email, isAdmin: false, joined: false, name: '' }); },
+      async addInvite(email) {
+        if (!invites.some((i) => i.email === email)) invites.push({ email, isAdmin: false, joined: false, name: '' });
+        return { emailed: true };
+      },
       async removeInvite(email) { invites = invites.filter((i) => i.email !== email); }
     };
   }
@@ -354,10 +357,20 @@
         fail(error, 'Could not load the invite list.');
         return data.map((d) => ({ email: d.email, isAdmin: d.is_admin, joined: d.joined, name: d.display_name || '', userId: d.user_id || null }));
       },
+      /* Adds the address to the invite list and emails the invitation.
+         Answers { emailed: true } or { emailed: false, why, detail }. Also used for "Send again". */
       async addInvite(email) {
-        const { error } = await sb.from('allowed_emails').insert({ email: email });
-        if (error && error.code === '23505') throw new Error('That address is already invited.');
-        fail(error, 'Could not add that address.');
+        const { data, error } = await sb.functions.invoke('bookshelf', { body: { action: 'invite', email: email } });
+        if (!error) return data || { emailed: false, why: 'send-failed' };
+        let msg = '', status = 0;
+        try { status = error.context.status; const j = await error.context.json(); if (j && j.error) msg = j.error; } catch (e) { /* no details */ }
+        if (status === 400 && msg !== 'Unknown action.') throw new Error(msg || 'Could not add that address.');
+        if (status === 401 || status === 403) throw new Error(msg || 'Could not add that address.');
+        // The server piece is older than the site, or could not be reached: add the address the plain way.
+        console.error(error);
+        const direct = await sb.from('allowed_emails').insert({ email: email });
+        if (direct.error && direct.error.code !== '23505') fail(direct.error, 'Could not add that address.');
+        return { emailed: false, why: 'not-set-up' };
       },
       async removeInvite(email) {
         const { error } = await sb.from('allowed_emails').delete().eq('email', email);

@@ -5,6 +5,13 @@
 //                  short-lived private links to that one book's pictures. No sign-in needed.
 //   remove-member  The admin removes a member completely: their uploaded pictures, their
 //                  books, their shelf, their account and their invitation.
+//   invite         The admin invites someone: put their address on the invite list and
+//                  email them the link. Sending needs two secrets set in Supabase
+//                  (Edge Functions > Secrets):
+//                    RESEND_API_KEY   the key from resend.com
+//                    INVITE_FROM      for example  Family Bookshelf <invites@yourdomain.com>
+//                  and optionally SITE_URL (the address people should open).
+//                  Without them the address is still added and the site says no email went out.
 //
 // Deploy with "Verify JWT" switched OFF (share links are opened by people who are not signed in).
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -73,15 +80,94 @@ async function openLink(token: unknown) {
   });
 }
 
-async function removeMember(req: Request, userId: unknown) {
+// Who is calling? Returns the signed-in admin, or the reply to send back instead.
+type Caller = { id: string; name: string; email: string };
+async function requireAdmin(req: Request, refusal: string): Promise<Caller | { stop: Response }> {
   const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!jwt) return reply(401, { error: "Please sign in." });
+  if (!jwt) return { stop: reply(401, { error: "Please sign in." }) };
   const { data: who, error: whoErr } = await admin.auth.getUser(jwt);
-  if (whoErr || !who?.user) return reply(401, { error: "Please sign in." });
-  const { data: caller } = await admin.from("profiles").select("is_admin").eq("id", who.user.id).maybeSingle();
-  if (!caller?.is_admin) return reply(403, { error: "Only an admin can remove a member." });
+  if (whoErr || !who?.user) return { stop: reply(401, { error: "Please sign in." }) };
+  const { data: caller } = await admin.from("profiles")
+    .select("is_admin, display_name, email").eq("id", who.user.id).maybeSingle();
+  if (!caller?.is_admin) return { stop: reply(403, { error: refusal }) };
+  return { id: who.user.id, name: String(caller.display_name ?? ""), email: String(caller.email ?? "") };
+}
+
+const DEFAULT_SITE = "https://family-bookshelf.alex-glowatz.workers.dev";
+const EMAIL = /^[^\s@<>"',;:\\]+@[^\s@<>"',;:\\]+\.[a-z]{2,}$/;
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// The invitation says who invited them and how to get in. It never mentions the children.
+function invitation(fromName: string, to: string, site: string) {
+  const who = fromName.replace(/[\r\n<>"]/g, " ").trim().slice(0, 60) || "A family member";
+  const subject = `${who} invited you to the Family Bookshelf`;
+  const text = [
+    `${who} invited you to the Family Bookshelf, a private bookshelf of homemade storybooks for family and friends.`,
+    "",
+    `Open it here: ${site}`,
+    "",
+    `Choose "Sign in with Google" and use this address: ${to}`,
+    "Only invited people can get in. There is nothing to install.",
+    "",
+    "If you were not expecting this, you can ignore this email.",
+  ].join("\n");
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#2b2118;max-width:520px">
+<p><b>${esc(who)}</b> invited you to the <b>Family Bookshelf</b>, a private bookshelf of homemade storybooks for family and friends.</p>
+<p><a href="${esc(site)}" style="display:inline-block;background:#e0662f;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:24px;font-weight:bold">Open the bookshelf</a></p>
+<p>Choose &ldquo;Sign in with Google&rdquo; and use this address: <b>${esc(to)}</b></p>
+<p style="color:#6b5d4f;font-size:14px">Only invited people can get in. There is nothing to install.<br>
+If the button does not work, copy this into your browser: ${esc(site)}</p>
+<p style="color:#6b5d4f;font-size:14px">If you were not expecting this, you can ignore this email.</p>
+</div>`;
+  return { subject, text, html };
+}
+
+async function invite(req: Request, rawEmail: unknown) {
+  const caller = await requireAdmin(req, "Only an admin can invite people.");
+  if ("stop" in caller) return caller.stop;
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+  if (!email || email.length > 254 || !EMAIL.test(email)) return reply(400, { error: "That does not look like an email address." });
+
+  // 1. the invite list (already being on it is fine: this is also "send again")
+  const { error: addErr } = await admin.from("allowed_emails").insert({ email });
+  if (addErr && addErr.code !== "23505") { console.error(addErr); return reply(500, { error: "Could not add that address." }); }
+  const { data: joined } = await admin.from("profiles").select("id").eq("email", email).maybeSingle();
+  if (joined) return reply(200, { ok: true, emailed: false, why: "joined" });
+
+  // 2. the email
+  const key = Deno.env.get("RESEND_API_KEY") ?? "";
+  const from = Deno.env.get("INVITE_FROM") ?? "";
+  if (!key || !from) return reply(200, { ok: true, emailed: false, why: "not-set-up" });
+  const site = (Deno.env.get("SITE_URL") ?? "").trim() || DEFAULT_SITE;
+  const mail = invitation(caller.name, email, site);
+  // deno-lint-ignore no-explicit-any
+  const payload: any = { from, to: [email], subject: mail.subject, text: mail.text, html: mail.html };
+  if (EMAIL.test(caller.email)) payload.reply_to = caller.email;     // replies go to the person who invited
+  let res: Response;
+  try {
+    res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch (e) {
+    console.error(e);
+    return reply(200, { ok: true, emailed: false, why: "send-failed", detail: "The email service could not be reached." });
+  }
+  if (!res.ok) {
+    let detail = `The email service answered ${res.status}.`;
+    try { const j = await res.json(); if (j && typeof j.message === "string") detail = j.message.slice(0, 300); } catch (_) { /* keep the short one */ }
+    console.error("invite email failed", res.status, detail);
+    return reply(200, { ok: true, emailed: false, why: "send-failed", detail });
+  }
+  return reply(200, { ok: true, emailed: true });
+}
+
+async function removeMember(req: Request, userId: unknown) {
+  const who = await requireAdmin(req, "Only an admin can remove a member.");
+  if ("stop" in who) return who.stop;
   if (typeof userId !== "string" || !UUID.test(userId)) return reply(400, { error: "Unknown member." });
-  if (userId === who.user.id) return reply(400, { error: "You cannot remove yourself." });
+  if (userId === who.id) return reply(400, { error: "You cannot remove yourself." });
 
   const { data: member } = await admin.from("profiles").select("email, is_admin").eq("id", userId).maybeSingle();
   if (!member) return reply(404, { error: "Unknown member." });
@@ -129,6 +215,7 @@ Deno.serve(async (req) => {
   try {
     if (body?.action === "open") return await openLink(body.token);
     if (body?.action === "remove-member") return await removeMember(req, body.userId);
+    if (body?.action === "invite") return await invite(req, body.email);
     return reply(400, { error: "Unknown action." });
   } catch (e) {
     console.error(e);
