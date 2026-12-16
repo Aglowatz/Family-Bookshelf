@@ -16,6 +16,24 @@
   }
   function closeSheet() { $('manage').hidden = true; $('manage-body').innerHTML = ''; }
 
+  /* "Who may record" the narration, shared by Add and Edit: only me, anyone, or one member by name */
+  const ANY = '*';                      // every member who can open the book
+  function narratorPicker(members, book) {
+    const who = el('label', 'narr-who');
+    who.appendChild(el('span', null, 'Who may record: '));
+    const sel = el('select', 'text-input');
+    const me = el('option', null, 'Only me'); me.value = ''; sel.appendChild(me);
+    if (Data.openNarration !== false) { const o = el('option', null, 'Anyone who can open the book'); o.value = ANY; sel.appendChild(o); }
+    members.forEach((m) => { const o = el('option', null, m.name); o.value = m.id; sel.appendChild(o); });
+    const saved = () => (book && book.narrateOpen ? ANY : (book && book.narratorId) || '');
+    sel.value = saved();
+    who.appendChild(sel);
+    who.select = sel;
+    who.reset = () => { sel.value = saved(); };
+    who.read = () => { const any = sel.value === ANY; return { narrateOpen: any, narratorId: any ? null : sel.value || null }; };
+    return who;
+  }
+
   /* the "who can see it" part, shared by Add and Edit */
   function sharingFields(members, book) {
     const wrap = el('div', 'form-block');
@@ -99,6 +117,12 @@
     right.appendChild(el('small', 'hint', result.pages.length + ' pages · ' + (result.bytes / 1048576).toFixed(1) + ' MB after conversion'));
     const sharing = sharingFields(members, null);
     right.appendChild(sharing);
+    const narr = el('div', 'form-block');
+    narr.appendChild(el('div', 'form-label', 'Narration'));
+    const who = narratorPicker(members, null);
+    narr.appendChild(who);
+    narr.appendChild(el('small', 'hint', 'Who may record themselves reading this book aloud. You can change this later in My books.'));
+    if (members.length) right.appendChild(narr);
     top.append(img, right);
     body.appendChild(top);
 
@@ -110,7 +134,7 @@
     go.addEventListener('click', async () => {
       const name = title.value.trim();
       if (!name) { title.focus(); return; }
-      const opts = sharing.read();
+      const opts = Object.assign(sharing.read(), who.read());
       body.innerHTML = '';
       const status = el('div', 'progress-text', 'Saving…');
       const bar = el('div', 'bar'); const fill = el('div', 'bar-fill'); bar.appendChild(fill);
@@ -236,23 +260,14 @@
     const del = el('button', 'pill small ghost', 'Delete narration'); del.hidden = true;
     row.append(rec, del); wrap.appendChild(row);
 
-    const who = el('label', 'narr-who');
-    who.appendChild(el('span', null, 'Who may record: '));
-    const sel = el('select', 'text-input');
-    const me = el('option', null, 'Only me'); me.value = ''; sel.appendChild(me);
-    const ANY = '*';                    // every member who can open the book
-    if (Data.openNarration !== false) { const o = el('option', null, 'Anyone who can open the book'); o.value = ANY; sel.appendChild(o); }
-    members.forEach((m) => { const o = el('option', null, m.name); o.value = m.id; sel.appendChild(o); });
-    const chosen = () => (book.narrateOpen ? ANY : book.narratorId || '');
-    sel.value = chosen();
-    who.appendChild(sel);
+    const who = narratorPicker(members, book);
     if (members.length) wrap.appendChild(who);
-    sel.addEventListener('change', async () => {
-      const any = sel.value === ANY, id = any ? null : sel.value || null;
+    who.select.addEventListener('change', async () => {
+      const pick = who.read();
       try {
-        await Data.setNarrator(book.id, id, any); book.narratorId = id; book.narrateOpen = any;
-        toast(any ? 'Any member can now record it with the microphone button while reading.' : id ? 'They will find the book in their “My books” list.' : 'Saved.');
-      } catch (e) { toast(e.message); sel.value = chosen(); }
+        await Data.setNarrator(book.id, pick.narratorId, pick.narrateOpen); book.narratorId = pick.narratorId; book.narrateOpen = pick.narrateOpen;
+        toast(pick.narrateOpen ? 'Any member can now record it with the microphone button while reading.' : pick.narratorId ? 'They will find the book in their “My books” list.' : 'Saved.');
+      } catch (e) { toast(e.message); who.reset(); }
     });
 
     async function refresh() {

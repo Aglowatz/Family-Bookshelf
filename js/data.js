@@ -77,7 +77,7 @@
         const b = added.find((x) => x.folder === folder); const url = URL.createObjectURL(blob);
         if (name.startsWith('cover')) b.coverUrl = url; else b.pageUrls[parseInt(name.slice(1), 10) - 1] = url;
       },
-      async finishBook(id, opts) { const b = added.find((x) => x.id === id); b.pending = false; b.inLibrary = opts.inLibrary; b.recipients = opts.recipients; },
+      async finishBook(id, opts) { const b = added.find((x) => x.id === id); b.pending = false; b.inLibrary = opts.inLibrary; b.recipients = opts.recipients; b.narratorId = opts.narratorId || null; b.narrateOpen = !!opts.narrateOpen; },
       async updateBook(id, opts) { const b = added.find((x) => x.id === id); b.title = opts.title; b.inLibrary = opts.inLibrary; b.recipients = opts.recipients; },
       async deleteBook(book) { const i = added.findIndex((x) => x.id === book.id); if (i >= 0) added.splice(i, 1); },
       async shareLinks(bookId) { return demoLinks.filter((l) => l.bookId === bookId); },
@@ -255,6 +255,7 @@
         }
         await api.addToShelf(id);
         await api.setRecipients(id, opts.recipients || [], []);
+        if (opts.narratorId || opts.narrateOpen) await api.setNarrator(id, opts.narratorId, opts.narrateOpen);   // who may record the narration
       },
       async setRecipients(id, wanted, current) {
         const add = wanted.filter((u) => !current.includes(u));
