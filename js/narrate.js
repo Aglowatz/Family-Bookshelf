@@ -99,7 +99,10 @@
     const card = el('div', 'sheet-card signin-card');
     card.appendChild(el('h2', null, 'Record narration'));
     card.appendChild(el('p', null, 'You will read “' + book.title + '” aloud, one page at a time. You can listen back and redo any page.'));
-    card.appendChild(el('p', 'consent', 'Your recording is saved with this book. Everyone who can open the book, including anyone with a share link to it, will be able to hear it. You or the person who uploaded the book can delete it at any time.'));
+    card.appendChild(el('p', 'consent', 'Your recording is saved with this book. Everyone who can open the book, including anyone with a share link to it, will be able to hear it. '
+      + (book.canDeleteNarration === false
+        ? 'Other members may record or redo pages too. The person who uploaded the book can delete the recording at any time; ask them if you want yours removed.'
+        : 'You or the person who uploaded the book can delete it at any time.')));
     const row = el('div', 'form-actions');
     const cancel = el('button', 'pill ghost', 'Cancel');
     const go = el('button', 'pill', 'I agree, start');

@@ -23,4 +23,6 @@ $P -f "$HERE/../007_narration.sql" >/dev/null
 $P -f "$HERE/../007_narration.sql" >/dev/null
 $P -f "$HERE/../008_mp3_narration.sql" >/dev/null
 $P -f "$HERE/../008_mp3_narration.sql" >/dev/null
+$P -f "$HERE/../009_open_narration.sql" >/dev/null
+$P -f "$HERE/../009_open_narration.sql" >/dev/null
 $P -f "$HERE/rules_test.sql"

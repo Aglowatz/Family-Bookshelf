@@ -30,7 +30,7 @@
       id: b.id, title: b.title, ratio: b.ratio, pageCount: b.pages.length,
       coverUrl: b.coverUrl || 'books/' + b.id + '/' + b.cover, hidden: false, onShelf: true,
       mine: !!b.mine, inLibrary: b.inLibrary !== false, isNew: false, recipients: b.recipients || [],
-      canNarrate: true, narratorId: b.narratorId || null,
+      canNarrate: true, canDeleteNarration: true, narratorId: b.narratorId || null, narrateOpen: !!b.narrateOpen,
       audioUrls: () => Promise.resolve(Object.assign({}, demoVoice[b.id] || {})),
       pageUrls: () => Promise.resolve(b.pageUrls || b.pages.map((p) => 'books/' + b.id + '/' + p))
     }, extra);
@@ -91,7 +91,7 @@
       async removeMember(userId) { invites = invites.filter((i) => i.userId !== userId); },
       async saveClip(book, page, blob) { (demoVoice[book.id] = demoVoice[book.id] || {})[page] = URL.createObjectURL(blob); },
       async deleteNarration(book) { delete demoVoice[book.id]; },
-      async setNarrator(id, userId) { const b = all().find((x) => x.id === id); if (b) b.narratorId = userId; },
+      async setNarrator(id, userId, open) { const b = all().find((x) => x.id === id); if (b) { b.narratorId = userId; b.narrateOpen = !!open; } },
       async invites() { return invites; },
       async addInvite(email) {
         if (!invites.some((i) => i.email === email)) invites.push({ email, isAdmin: false, joined: false, name: '' });
@@ -105,8 +105,8 @@
   function liveData(cfg) {
     const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseKey);
     const files = sb.storage.from('books');
-    const BOOK_COLS = 'id, title, folder, page_count, ratio, in_library, owner, ext, narrator';
-    const api = { mode: 'live', uid: null };
+    let BOOK_COLS = 'id, title, folder, page_count, ratio, in_library, owner, ext, narrator';
+    const api = { mode: 'live', uid: null, openNarration: false };
 
     const fail = (error, what) => {
       if (!error) return;
@@ -128,7 +128,9 @@
         id: r.id, title: r.title, ratio: Number(r.ratio) || 0.75, pageCount: r.page_count, folder: r.folder, ext: r.ext,
         coverUrl: covers[i], hidden: false, onShelf: true, mine: r.owner === api.uid, inLibrary: r.in_library,
         isNew: false, recipients: [],
-        narratorId: r.narrator || null, canNarrate: r.owner === api.uid || r.narrator === api.uid,
+        narratorId: r.narrator || null, narrateOpen: !!r.narrate_open,
+        canNarrate: r.owner === api.uid || r.narrator === api.uid || !!r.narrate_open,
+        canDeleteNarration: r.owner === api.uid || r.narrator === api.uid,
         pageUrls: () => sign(pageNames(r.page_count, r.ext).map((p) => r.folder + '/' + p)),
         audioUrls: async () => {
           const { data } = await sb.from('narrations').select('pages').eq('book_id', r.id).maybeSingle();
@@ -157,8 +159,10 @@
           api.uid = null;
           return { state: 'notInvited', detail: error ? error.message : '' };
         }
-        const { data: admin } = await sb.rpc('is_admin');
+        const [{ data: admin }, probe] = await Promise.all([sb.rpc('is_admin'), sb.from('books').select('narrate_open').limit(1)]);
         api.isAdmin = !!admin;
+        // "Anyone may record" needs database update 009; until it has been run the site works as before
+        if (!probe.error && !api.openNarration) { api.openNarration = true; BOOK_COLS += ', narrate_open'; }
         return { state: 'ready', name: me.display_name, isAdmin: api.isAdmin };
       },
       signIn() {
@@ -316,14 +320,16 @@
         const name = 'a' + pad(page + 1) + '-' + rand + '.' + ext;
         const up = await files.upload(book.folder + '/' + name, blob, { contentType: ext === 'mp3' ? 'audio/mpeg' : ext === 'm4a' ? 'audio/mp4' : 'audio/webm', cacheControl: '31536000', upsert: false });
         if (up.error) { console.error(up.error); throw new Error('The recording could not be saved (' + (up.error.message || 'upload refused') + ').'); }
-        const { data: row, error: readErr } = await sb.from('narrations').select('pages').eq('book_id', book.id).maybeSingle();
+        const { data: row, error: readErr } = await sb.from('narrations').select(api.openNarration ? 'pages, voices' : 'pages').eq('book_id', book.id).maybeSingle();
         fail(readErr, 'The recording could not be saved.');
         const pages = Object.assign({}, row ? row.pages : {});
         const old = pages[page];
         pages[page] = name;
+        const rec = { pages: pages, recorded_by: api.uid };
+        if (api.openNarration) { rec.voices = Object.assign({}, row ? row.voices : {}); rec.voices[page] = api.uid; }   // whose voice is on each page
         const write = row
-          ? await sb.from('narrations').update({ pages: pages, recorded_by: api.uid, updated_at: new Date().toISOString() }).eq('book_id', book.id)
-          : await sb.from('narrations').insert({ book_id: book.id, recorded_by: api.uid, pages: pages });
+          ? await sb.from('narrations').update(Object.assign({ updated_at: new Date().toISOString() }, rec)).eq('book_id', book.id)
+          : await sb.from('narrations').insert(Object.assign({ book_id: book.id }, rec));
         if (write.error) { await files.remove([book.folder + '/' + name]); console.error(write.error); throw new Error('The recording could not be saved (' + (write.error.message || 'database refused') + ').'); }
         if (old) await files.remove([book.folder + '/' + old]);      // the take this one replaces
       },
@@ -336,8 +342,10 @@
         const del = await sb.from('narrations').delete().eq('book_id', book.id);
         fail(del.error, 'Could not delete the narration.');
       },
-      async setNarrator(id, userId) {
-        const { error } = await sb.from('books').update({ narrator: userId || null }).eq('id', id);
+      async setNarrator(id, userId, open) {
+        const change = { narrator: userId || null };
+        if (api.openNarration) change.narrate_open = !!open;
+        const { error } = await sb.from('books').update(change).eq('id', id);
         fail(error, 'Could not save who may record.');
       },
 

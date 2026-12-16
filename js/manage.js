@@ -240,13 +240,19 @@
     who.appendChild(el('span', null, 'Who may record: '));
     const sel = el('select', 'text-input');
     const me = el('option', null, 'Only me'); me.value = ''; sel.appendChild(me);
+    const ANY = '*';                    // every member who can open the book
+    if (Data.openNarration !== false) { const o = el('option', null, 'Anyone who can open the book'); o.value = ANY; sel.appendChild(o); }
     members.forEach((m) => { const o = el('option', null, m.name); o.value = m.id; sel.appendChild(o); });
-    sel.value = book.narratorId || '';
+    const chosen = () => (book.narrateOpen ? ANY : book.narratorId || '');
+    sel.value = chosen();
     who.appendChild(sel);
     if (members.length) wrap.appendChild(who);
     sel.addEventListener('change', async () => {
-      try { await Data.setNarrator(book.id, sel.value || null); book.narratorId = sel.value || null; toast(sel.value ? 'They will find the book in their “My books” list.' : 'Saved.'); }
-      catch (e) { toast(e.message); sel.value = book.narratorId || ''; }
+      const any = sel.value === ANY, id = any ? null : sel.value || null;
+      try {
+        await Data.setNarrator(book.id, id, any); book.narratorId = id; book.narrateOpen = any;
+        toast(any ? 'Any member can now record it with the microphone button while reading.' : id ? 'They will find the book in their “My books” list.' : 'Saved.');
+      } catch (e) { toast(e.message); sel.value = chosen(); }
     });
 
     async function refresh() {

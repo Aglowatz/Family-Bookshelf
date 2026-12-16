@@ -22,7 +22,8 @@
     music: '<svg viewBox="0 0 24 24"><path d="M9 17.500V5.500l10-2v12"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/></svg>',
     musicOff: '<svg viewBox="0 0 24 24"><path d="M9 17.500V5.500l10-2v12"/><circle cx="6.500" cy="17.500" r="2.500"/><circle cx="16.500" cy="15.500" r="2.500"/><path d="M3 3l18 18"/></svg>',
     read: '<svg viewBox="0 0 24 24"><circle cx="8" cy="7.500" r="3.300"/><path d="M2 20.500c.600-4 2.900-6 6-6s5.400 2 6 6"/><path d="M15.500 5.500a4 4 0 0 1 0 5.500M18.300 3a8 8 0 0 1 0 10.500"/></svg>',
-    readOn: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>'
+    readOn: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
+    mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3M8.500 21h7"/></svg>'
   };
 
   const store = {
@@ -237,6 +238,7 @@
     catch (e) { opening = false; toast(e.message); return; }
     try { audioMap = book.audioUrls ? await book.audioUrls() : {}; } catch (e) { audioMap = {}; }
     $('btn-read').hidden = !Object.keys(audioMap).length;
+    $('btn-rec').hidden = !(book.canNarrate && window.Narrate);     // you may record this book's narration
     setReading(false);
     opening = false;
     if (closeTimer) finishClose();
@@ -546,10 +548,20 @@
   $('btn-sound').addEventListener('click', toggleSound);
   $('btn-read').innerHTML = ICONS.read;
   $('btn-read').addEventListener('click', () => { Sound.tap(); setReading(!reading); });
+  $('btn-rec').innerHTML = ICONS.mic;
+  $('btn-rec').addEventListener('click', () => {
+    const book = current; if (!book || !book.canNarrate) return;
+    Sound.tap(); setReading(false);
+    window.Narrate.open(book, async () => {            // back from the recorder: pick up the new clips
+      if (current !== book) return;
+      try { audioMap = await book.audioUrls(); } catch (e) { /* keep what we had */ }
+      $('btn-read').hidden = !Object.keys(audioMap).length;
+    });
+  });
   $('shelf-sound').addEventListener('click', toggleSound);
 
   document.addEventListener('keydown', (e) => {
-    if (!current) return;
+    if (!current || !$('recorder').hidden) return;          // the recorder has its own keys
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); next(); }
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); prev(); }
     else if (e.key === 'Escape' && !isFull()) closeBook(false);

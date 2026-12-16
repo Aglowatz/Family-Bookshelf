@@ -184,18 +184,36 @@ async function removeMember(req: Request, userId: unknown) {
       if (rmErr) { console.error(rmErr); return reply(500, { error: "Could not delete their pictures." }); }
     }
   }
-  // 1b. narration they recorded for other people's books (their voice)
-  const { data: voices, error: voiceErr } = await admin.from("narrations")
-    .select("pages, book:books(folder)").eq("recorded_by", userId);
-  if (voiceErr) { console.error(voiceErr); return reply(500, { error: "Could not read their recordings." }); }
-  for (const v of voices ?? []) {
+  // 1b. their voice on other people's books. A narration can hold pages from several people
+  //     ("Anyone may record"), so remove only this member's pages and keep the rest.
+  let voiced = await admin.from("narrations").select("book_id, recorded_by, pages, voices, book:books(folder, owner)");
+  if (voiced.error) {                                   // database update 009 not run yet: no "voices" column
     // deno-lint-ignore no-explicit-any
-    const folder = (v as any).book?.folder;
-    const names = Object.values((v.pages ?? {}) as Record<string, string>);
-    if (folder && names.length) {
-      const { error: rmErr } = await files.remove(names.map((n) => `${folder}/${n}`));
+    voiced = await admin.from("narrations").select("book_id, recorded_by, pages, book:books(folder, owner)") as any;
+  }
+  if (voiced.error) { console.error(voiced.error); return reply(500, { error: "Could not read their recordings." }); }
+  // deno-lint-ignore no-explicit-any
+  for (const v of (voiced.data ?? []) as any[]) {
+    const folder = v.book?.folder, owner = v.book?.owner;
+    if (!folder || owner === userId) continue;          // their own books went in step 1
+    const pages = { ...((v.pages ?? {}) as Record<string, string>) };
+    const by = { ...((v.voices ?? {}) as Record<string, string>) };
+    // a page with no name against it belongs to whoever is recorded as the narrator
+    const theirs = Object.keys(pages).filter((n) => (by[n] ? by[n] === userId : v.recorded_by === userId));
+    if (!theirs.length && v.recorded_by !== userId) continue;
+    if (theirs.length) {
+      const { error: rmErr } = await files.remove(theirs.map((n) => `${folder}/${pages[n]}`));
       if (rmErr) { console.error(rmErr); return reply(500, { error: "Could not delete their recordings." }); }
     }
+    for (const n of theirs) { delete pages[n]; delete by[n]; }
+    const left = Object.keys(pages).length;
+    // deno-lint-ignore no-explicit-any
+    const change: any = { pages, recorded_by: v.recorded_by === userId ? owner : v.recorded_by };
+    if (v.voices !== undefined) change.voices = by;
+    const { error: upErr } = left
+      ? await admin.from("narrations").update(change).eq("book_id", v.book_id)
+      : await admin.from("narrations").delete().eq("book_id", v.book_id);
+    if (upErr) { console.error(upErr); return reply(500, { error: "Could not update the narration." }); }
   }
   // 2. the invitation, so they cannot simply sign in again
   const { error: invErr } = await admin.from("allowed_emails").delete().eq("email", member.email);

@@ -265,3 +265,51 @@ select pg_temp.expect('the uploader can delete the sound files and the narration
 insert into public.narrations (book_id, recorded_by) values ('40000000-0000-0000-0000-000000000001', :E::uuid);
 delete from public.books where id = '40000000-0000-0000-0000-000000000001';
 select pg_temp.expect('deleting a book deletes its narration record', (select count(*) = 0 from public.narrations));
+
+-- ═════════ "Anyone" may record ═════════
+-- Eli has a library book and a private book. Fay and Dana are ordinary members.
+insert into public.books (id, owner, title, folder, page_count, in_library) values
+  ('50000000-0000-0000-0000-000000000001', :E::uuid, 'Open story', 'open-story', 5, true),
+  ('50000000-0000-0000-0000-000000000002', :E::uuid, 'Eli secret', 'eli-secret', 5, false);
+insert into storage.objects (bucket_id, name) values ('books', 'open-story/p01.webp');
+select pg_temp.expect('library book, not opened up: Fay cannot record',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'open-story/a01-aaaaaa.mp3')$$) = -1
+  and pg_temp.try(:F, 'authenticated', $$insert into public.narrations (book_id, recorded_by) values ('50000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+select pg_temp.expect('a member cannot open someone else''s book for recording',
+  pg_temp.try(:F, 'authenticated', $$update public.books set narrate_open = true where folder = 'open-story'$$) = 0);
+select pg_temp.expect('the uploader can set Anyone',
+  pg_temp.try(:E, 'authenticated', $$update public.books set narrate_open = true where folder in ('open-story', 'eli-secret')$$) = 2);
+select pg_temp.expect('Anyone: Fay can upload a clip and save the narration',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'open-story/a01-aaaaaa.mp3')$$) = 1
+  and pg_temp.try(:F, 'authenticated', $$insert into public.narrations (book_id, recorded_by, pages, voices) values ('50000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000000f', '{"0":"a01-aaaaaa.mp3"}', '{"0":"00000000-0000-0000-0000-00000000000f"}')$$) = 1);
+select pg_temp.expect('Anyone: Dana can add a page to the same narration and replace a clip',
+  pg_temp.try(:D, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'open-story/a02-bbbbbb.mp3')$$) = 1
+  and pg_temp.try(:D, 'authenticated', $$update public.narrations set pages = pages || '{"1":"a02-bbbbbb.mp3"}', voices = voices || '{"1":"00000000-0000-0000-0000-00000000000d"}', recorded_by = '00000000-0000-0000-0000-00000000000d' where book_id = '50000000-0000-0000-0000-000000000001'$$) = 1
+  and pg_temp.try(:D, 'authenticated', $$delete from storage.objects where name = 'open-story/a01-aaaaaa.mp3'$$) = 1);
+select pg_temp.expect('Anyone: still cannot save it under someone else''s name',
+  pg_temp.try(:D, 'authenticated', $$update public.narrations set recorded_by = '00000000-0000-0000-0000-00000000000e' where book_id = '50000000-0000-0000-0000-000000000001'$$) = -1);
+select pg_temp.expect('Anyone: still cannot add, replace or delete a page picture',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'open-story/p02.webp')$$) = -1
+  and pg_temp.try(:F, 'authenticated', $$delete from storage.objects where name = 'open-story/p01.webp'$$) = 0);
+select pg_temp.expect('Anyone: still cannot rename, share, or delete the book',
+  pg_temp.try(:F, 'authenticated', $$update public.books set title = 'x' where folder = 'open-story'$$) = 0
+  and pg_temp.try(:F, 'authenticated', $$delete from public.books where folder = 'open-story'$$) = 0);
+select pg_temp.expect('Anyone: a member cannot delete the whole narration',
+  pg_temp.try(:F, 'authenticated', $$delete from public.narrations where book_id = '50000000-0000-0000-0000-000000000001'$$) = 0);
+select pg_temp.expect('Anyone does not reveal a private book: Fay cannot see it or record for it',
+  pg_temp.try(:F, 'authenticated', $$select * from public.books where folder = 'eli-secret'$$) = 0
+  and pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-secret/a01-cccccc.mp3')$$) = -1
+  and pg_temp.try(:F, 'authenticated', $$insert into public.narrations (book_id, recorded_by) values ('50000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-00000000000f')$$) = -1);
+insert into public.book_recipients (book_id, user_id, sent_by) values ('50000000-0000-0000-0000-000000000002', :F::uuid, :E::uuid);
+select pg_temp.expect('Anyone + sent to Fay: Fay can record for the private book, Dana cannot',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-secret/a01-cccccc.mp3')$$) = 1
+  and pg_temp.try(:D, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'eli-secret/a01-dddddd.mp3')$$) = -1);
+select pg_temp.expect('not signed in: cannot record even when Anyone is set',
+  pg_temp.try(null, 'anon', $$insert into storage.objects (bucket_id, name) values ('books', 'open-story/a03-eeeeee.mp3')$$) = -1);
+select pg_temp.expect('the uploader can switch Anyone off',
+  pg_temp.try(:E, 'authenticated', $$update public.books set narrate_open = false where folder = 'open-story'$$) = 1);
+select pg_temp.expect('after that: Fay and Dana cannot record or change the narration',
+  pg_temp.try(:F, 'authenticated', $$insert into storage.objects (bucket_id, name) values ('books', 'open-story/a03-ffffff.mp3')$$) = -1
+  and pg_temp.try(:D, 'authenticated', $$update public.narrations set pages = '{}' where book_id = '50000000-0000-0000-0000-000000000001'$$) = 0);
+select pg_temp.expect('the uploader can still delete the whole narration',
+  pg_temp.try(:E, 'authenticated', $$delete from public.narrations where book_id = '50000000-0000-0000-0000-000000000001'$$) = 1);
